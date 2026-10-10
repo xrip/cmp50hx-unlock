@@ -3,9 +3,9 @@
 /*
  * Read NVIDIA RM's cached SM issue-rate values and feature gates.
  *
- * This program uses only public GET controls from NVIDIA's open driver. The
- * minimal ABI definitions below match open-gpu-kernel-modules 610.43.03 and
- * 610.57.04.
+ * This program uses only GET controls from NVIDIA's open driver, including
+ * one internal static floorsweeping query. The minimal ABI definitions below
+ * match open-gpu-kernel-modules 610.43.03 and 610.57.04.
  * No control in this file changes GPU state.
  */
 
@@ -44,7 +44,10 @@ typedef void *NvP64;
 #define NV2080_CTRL_CMD_GR_GET_SM_ISSUE_RATE_MODIFIER_V2 0x2080123cU
 #define NV2080_CTRL_CMD_GR_GET_SM_ISSUE_THROTTLE_CTRL 0x2080123dU
 #define NV2080_CTRL_CMD_GPU_GET_INFO_V2 0x20800102U
+#define NV2080_CTRL_CMD_GPU_GET_TPC_RECONFIG_MASK 0x208001e7U
 #define NV2080_CTRL_CMD_GR_GET_INFO 0x20801201U
+#define NV2080_CTRL_CMD_GR_GET_TPC_RECONFIG_MASK 0x2080123bU
+#define NV2080_CTRL_CMD_INTERNAL_STATIC_KGR_GET_FLOORSWEEPING_MASKS 0x20800a26U
 #define NV2080_CTRL_CMD_GR_GET_ENGINE_CONTEXT_PROPERTIES 0x2080122dU
 #define NV2080_CTRL_CMD_GPU_GET_ENGINES_V2 0x20800170U
 #define NV2080_CTRL_CMD_GPU_GET_ENGINE_CLASSLIST 0x20800124U
@@ -59,6 +62,11 @@ typedef void *NvP64;
 #define NV2080_CTRL_GR_INFO_INDEX_RT_CORE_COUNT 0x22U
 #define NV2080_CTRL_GR_INFO_INDEX_TENSOR_CORE_COUNT 0x23U
 #define NV2080_CTRL_GR_INFO_INDEX_GFX_CAPABILITIES 0x34U
+#define NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_GPCS 0x14U
+#define NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_TPC_PER_GPC 0x17U
+#define NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_PES_PER_GPC 0x1cU
+#define NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_TPCS_PER_PES 0x1eU
+#define NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_SM_PER_TPC 0x20U
 
 #define NV2080_ENGINE_TYPE_GRAPHICS 0x01U
 #define NV2080_ENGINE_TYPE_NVDEC0 0x13U
@@ -166,6 +174,39 @@ typedef struct {
 } NV2080_CTRL_GR_GET_INFO_PARAMS;
 
 typedef struct {
+    NvU32 gpc;
+    NvU32 tpcReconfigMask;
+    NV_DECLARE_ALIGNED(NV2080_CTRL_GR_ROUTE_INFO grRouteInfo, 8);
+} NV2080_CTRL_GR_GET_TPC_RECONFIG_MASK_PARAMS;
+
+typedef struct {
+    NvU32 gpc;
+    NvU32 tpcReconfigMask;
+} NV2080_CTRL_GPU_GET_TPC_RECONFIG_MASK_PARAMS;
+
+#define NV2080_CTRL_INTERNAL_GR_MAX_ENGINES 8U
+#define NV2080_CTRL_INTERNAL_GR_MAX_GPC 64U
+#define NV2080_CTRL_INTERNAL_MAX_TPC_PER_GPC_COUNT 10U
+
+typedef struct {
+    NvU32 gpcMask;
+    NvU32 tpcMask[NV2080_CTRL_INTERNAL_GR_MAX_GPC];
+    NvU32 tpcCount[NV2080_CTRL_INTERNAL_GR_MAX_GPC];
+    NvU32 physGpcMask;
+    NvU32 mmuPerGpc[NV2080_CTRL_INTERNAL_GR_MAX_GPC];
+    NvU32 tpcToPesMap[NV2080_CTRL_INTERNAL_MAX_TPC_PER_GPC_COUNT];
+    NvU32 numPesPerGpc[NV2080_CTRL_INTERNAL_GR_MAX_GPC];
+    NvU32 zcullMask[NV2080_CTRL_INTERNAL_GR_MAX_GPC];
+    NvU32 physGfxGpcMask;
+    NvU32 numGfxTpc;
+} NV2080_CTRL_INTERNAL_STATIC_GR_FLOORSWEEPING_MASKS;
+
+typedef struct {
+    NV2080_CTRL_INTERNAL_STATIC_GR_FLOORSWEEPING_MASKS floorsweepingMasks
+        [NV2080_CTRL_INTERNAL_GR_MAX_ENGINES];
+} NV2080_CTRL_INTERNAL_STATIC_KGR_GET_FLOORSWEEPING_MASKS_PARAMS;
+
+typedef struct {
     NvU32 engineType;
     NvU32 numClasses;
     NV_DECLARE_ALIGNED(NvP64 classList, 8);
@@ -239,6 +280,14 @@ _Static_assert(sizeof(NV2080_CTRL_GPU_GET_INFO_V2_PARAMS) == 580,
                "GPU info V2 ABI size changed");
 _Static_assert(sizeof(NV2080_CTRL_GR_GET_INFO_PARAMS) == 32,
                "GR info ABI size changed");
+_Static_assert(sizeof(NV2080_CTRL_GR_GET_TPC_RECONFIG_MASK_PARAMS) == 24,
+               "TPC reconfiguration-mask ABI size changed");
+_Static_assert(sizeof(NV2080_CTRL_GPU_GET_TPC_RECONFIG_MASK_PARAMS) == 8,
+               "GPU TPC reconfiguration-mask ABI size changed");
+_Static_assert(sizeof(NV2080_CTRL_INTERNAL_STATIC_GR_FLOORSWEEPING_MASKS) == 0x538,
+               "floorsweeping record ABI size changed");
+_Static_assert(sizeof(NV2080_CTRL_INTERNAL_STATIC_KGR_GET_FLOORSWEEPING_MASKS_PARAMS) == 0x29c0,
+               "floorsweeping query ABI size changed");
 _Static_assert(sizeof(NV2080_CTRL_GPU_GET_ENGINE_CLASSLIST_PARAMS) == 16,
                "engine class-list ABI size changed");
 _Static_assert(sizeof(NV2080_CTRL_GPU_GET_ENGINES_V2_PARAMS) == 340,
@@ -284,6 +333,8 @@ static const char *const gpu_info_names[] = {
 };
 static const char *const gr_info_names[] = {
     "GPU_CORE_COUNT", "RT_CORE_COUNT", "TENSOR_CORE_COUNT", "GFX_CAPABILITIES",
+    "LITTER_NUM_GPCS", "LITTER_NUM_TPC_PER_GPC", "LITTER_NUM_PES_PER_GPC",
+    "LITTER_NUM_TPCS_PER_PES", "LITTER_NUM_SM_PER_TPC",
 };
 
 static const char *const context_buffer_names[] = {
@@ -534,7 +585,8 @@ static void print_gr_info(ControlResult result,
     print_result_header("gr_info", NV2080_CTRL_CMD_GR_GET_INFO, result);
     printf("      \"values\": [");
     if (rm_ok(result)) {
-        for (size_t i = 0; i < 4; ++i) {
+        for (size_t i = 0;
+             i < sizeof(gr_info_names) / sizeof(gr_info_names[0]); ++i) {
             printf("%s\n        {\"index\": %u, \"name\": \"%s\", "
                    "\"raw\": %u}",
                    i == 0 ? "" : ",", items[i].index, gr_info_names[i],
@@ -554,6 +606,73 @@ static void print_gr_info(ControlResult result,
         printf("      \"gfx_capabilities\": null\n");
     }
     printf("    },\n");
+}
+
+static void print_tpc_reconfig_masks(
+    const ControlResult results[6],
+    const NV2080_CTRL_GR_GET_TPC_RECONFIG_MASK_PARAMS params[6])
+{
+    printf("    \"tpc_reconfig_masks\": {\n");
+    printf("      \"command\": \"0x%08x\",\n",
+           NV2080_CTRL_CMD_GR_GET_TPC_RECONFIG_MASK);
+    printf("      \"entries\": [");
+    for (NvU32 i = 0; i < 6; ++i) {
+        printf("%s\n        {\"gpc\": %u, \"os_error\": %d, "
+               "\"rm_status\": \"0x%08x\", \"mask\": \"0x%08x\"}",
+               i == 0 ? "" : ",", params[i].gpc, results[i].os_error,
+               results[i].rm_status, params[i].tpcReconfigMask);
+    }
+    printf("\n      ]\n    },\n");
+}
+
+static void print_gpu_tpc_reconfig_masks(
+    const ControlResult results[6],
+    const NV2080_CTRL_GPU_GET_TPC_RECONFIG_MASK_PARAMS params[6])
+{
+    printf("    \"gpu_tpc_reconfig_masks\": {\n");
+    printf("      \"command\": \"0x%08x\",\n",
+           NV2080_CTRL_CMD_GPU_GET_TPC_RECONFIG_MASK);
+    printf("      \"entries\": [");
+    for (NvU32 i = 0; i < 6; ++i) {
+        printf("%s\n        {\"gpc\": %u, \"os_error\": %d, "
+               "\"rm_status\": \"0x%08x\", \"mask\": \"0x%08x\"}",
+               i == 0 ? "" : ",", params[i].gpc, results[i].os_error,
+               results[i].rm_status, params[i].tpcReconfigMask);
+    }
+    printf("\n      ]\n    },\n");
+}
+
+static void print_u32_array(const char *name, const NvU32 *values, NvU32 count)
+{
+    printf("      \"%s\": [", name);
+    for (NvU32 i = 0; i < count; ++i)
+        printf("%s%u", i == 0 ? "" : ", ", values[i]);
+    printf("],\n");
+}
+
+static void print_floorsweeping(
+    ControlResult result,
+    const NV2080_CTRL_INTERNAL_STATIC_KGR_GET_FLOORSWEEPING_MASKS_PARAMS *params)
+{
+    const NV2080_CTRL_INTERNAL_STATIC_GR_FLOORSWEEPING_MASKS *masks =
+        &params->floorsweepingMasks[0];
+
+    printf("    \"floorsweeping\": {\n");
+    printf("      \"command\": \"0x%08x\",\n",
+           NV2080_CTRL_CMD_INTERNAL_STATIC_KGR_GET_FLOORSWEEPING_MASKS);
+    printf("      \"os_error\": %d, \"rm_status\": \"0x%08x\",\n",
+           result.os_error, result.rm_status);
+    printf("      \"gpc_mask\": \"0x%08x\", ", masks->gpcMask);
+    printf("\"phys_gpc_mask\": \"0x%08x\", ", masks->physGpcMask);
+    printf("\"phys_gfx_gpc_mask\": \"0x%08x\",\n",
+           masks->physGfxGpcMask);
+    printf("      \"num_gfx_tpc\": %u,\n", masks->numGfxTpc);
+    print_u32_array("tpc_mask", masks->tpcMask, 6);
+    print_u32_array("tpc_count", masks->tpcCount, 6);
+    print_u32_array("num_pes_per_gpc", masks->numPesPerGpc, 6);
+    print_u32_array("tpc_to_pes_map", masks->tpcToPesMap,
+                    NV2080_CTRL_INTERNAL_MAX_TPC_PER_GPC_COUNT);
+    printf("      \"gpc_records\": 8\n    },\n");
 }
 
 static void print_context_buffers(
@@ -733,11 +852,22 @@ static int run_probe(int nvidiactl_fd, NvHandle client, NvHandle subdevice,
         {NV2080_CTRL_GR_INFO_INDEX_RT_CORE_COUNT, 0},
         {NV2080_CTRL_GR_INFO_INDEX_TENSOR_CORE_COUNT, 0},
         {NV2080_CTRL_GR_INFO_INDEX_GFX_CAPABILITIES, 0},
+        {NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_GPCS, 0},
+        {NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_TPC_PER_GPC, 0},
+        {NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_PES_PER_GPC, 0},
+        {NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_TPCS_PER_PES, 0},
+        {NV2080_CTRL_GR_INFO_INDEX_LITTER_NUM_SM_PER_TPC, 0},
     };
     NV2080_CTRL_GR_GET_INFO_PARAMS gr_info_params = {
         .grInfoListSize = sizeof(gr_info) / sizeof(gr_info[0]),
         .grInfoList = gr_info,
     };
+    NV2080_CTRL_GR_GET_TPC_RECONFIG_MASK_PARAMS tpc_reconfig[6] = {0};
+    ControlResult tpc_reconfig_results[6] = {0};
+    NV2080_CTRL_GPU_GET_TPC_RECONFIG_MASK_PARAMS gpu_tpc_reconfig[6] = {0};
+    ControlResult gpu_tpc_reconfig_results[6] = {0};
+    NV2080_CTRL_INTERNAL_STATIC_KGR_GET_FLOORSWEEPING_MASKS_PARAMS
+        floorsweeping = {0};
     EngineClassQuery engine_queries[] = {
         {.name = "engine_classes_graphics",
          .engine_type = NV2080_ENGINE_TYPE_GRAPHICS},
@@ -751,6 +881,7 @@ static int run_probe(int nvidiactl_fd, NvHandle client, NvHandle subdevice,
     ControlResult v2_result;
     ControlResult gpu_info_result;
     ControlResult gr_info_result;
+    ControlResult floorsweeping_result;
     ControlResult falcons_result;
     ControlResult engines_result;
     ControlResult device_info_result;
@@ -767,6 +898,22 @@ static int run_probe(int nvidiactl_fd, NvHandle client, NvHandle subdevice,
     gr_info_result = rm_control(nvidiactl_fd, client, subdevice,
                                 NV2080_CTRL_CMD_GR_GET_INFO,
                                 &gr_info_params, sizeof(gr_info_params));
+    floorsweeping_result = rm_control(
+        nvidiactl_fd, client, subdevice,
+        NV2080_CTRL_CMD_INTERNAL_STATIC_KGR_GET_FLOORSWEEPING_MASKS,
+        &floorsweeping, sizeof(floorsweeping));
+    for (NvU32 gpc = 0; gpc < 6; ++gpc) {
+        tpc_reconfig[gpc].gpc = gpc;
+        tpc_reconfig_results[gpc] = rm_control(
+            nvidiactl_fd, client, subdevice,
+            NV2080_CTRL_CMD_GR_GET_TPC_RECONFIG_MASK, &tpc_reconfig[gpc],
+            sizeof(tpc_reconfig[gpc]));
+        gpu_tpc_reconfig[gpc].gpc = gpc;
+        gpu_tpc_reconfig_results[gpc] = rm_control(
+            nvidiactl_fd, client, subdevice,
+            NV2080_CTRL_CMD_GPU_GET_TPC_RECONFIG_MASK,
+            &gpu_tpc_reconfig[gpc], sizeof(gpu_tpc_reconfig[gpc]));
+    }
     falcons_result = rm_control(
         nvidiactl_fd, client, subdevice,
         NV2080_CTRL_CMD_GPU_GET_CONSTRUCTED_FALCON_INFO, &falcons,
@@ -802,6 +949,9 @@ static int run_probe(int nvidiactl_fd, NvHandle client, NvHandle subdevice,
                     v2.smIssueRateModifierList, true, false, true);
     print_gpu_info(gpu_info_result, gpu_info_params.gpuInfoList);
     print_gr_info(gr_info_result, gr_info);
+    print_tpc_reconfig_masks(tpc_reconfig_results, tpc_reconfig);
+    print_gpu_tpc_reconfig_masks(gpu_tpc_reconfig_results, gpu_tpc_reconfig);
+    print_floorsweeping(floorsweeping_result, &floorsweeping);
     print_context_buffers(context_buffer_results, context_buffers);
     print_constructed_falcons(falcons_result, &falcons);
     print_engine_list(engines_result, &engines);
