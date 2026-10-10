@@ -1,6 +1,6 @@
 [Unit]
 # Optional. The card never lowers its own P-state request, so this supervisor
-# forces P8 while the GPU is idle and requests P16 as soon as work appears.
+# forces P8 while the GPU is idle and requests P16 as work appears.
 # Runtime state only: stopping the unit releases the forced state.
 Description=CMP idle P-state governor (automatic idle/full state switching)
 # After must not name multi-user.target: this unit is WantedBy it, and the
@@ -12,12 +12,10 @@ After=systemd-modules-load.service
 Type=simple
 # The governor owns NVML and the private NVAPI calls directly. The service
 # starts one ELF process: no shell, Python, or nvidia-smi helper is needed.
-# The load profile must be given to the governor, not only to cmp-tune-boot:
-# on every idle transition the governor clears the GPU clock lock, and it can
-# only put it back if it knows what to restore. Keep these in step with the
-# cmp-tune profile applied by cmp-tune-boot.service.
-Environment=CMP_LOAD_CLOCK=2000,2000
-Environment=CMP_LOAD_CORE_OFFSET=175
+# Keep these in step with the profile applied by cmp-tune-boot.service.
+Environment=CMP_LOAD_CLOCK=2100,2100
+Environment=CMP_LOAD_CORE_OFFSET=200
+Environment=CMP_LOAD_MEM_OFFSET=1000
 Environment=CMP_LOAD_POWER_W=170
 ExecStart=/opt/cmp50hx-unlock/idle-governor/cmp-governor
 Restart=on-failure

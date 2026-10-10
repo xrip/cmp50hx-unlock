@@ -89,12 +89,9 @@ with `CMP_LOAD_CLOCK=min,max` (and `CMP_LOAD_CORE_OFFSET` when the profile sets
 one) and restarts the governor, so its release restores exactly the profile's
 clock and curve. `cmp-tune reset` removes it.
 
-The core offset matters for idle power: a non-zero core VF offset pins the card
-in P0 and keeps memory at full clock, so the governor drops the offset while
-forcing P8 and puts it back on load. That is worth about 7 W per card compared
-with the old P3 workaround. Verified end to end: 2100 MHz under load → P8 idle
-→ back to 2100 MHz,
-with the power limit and both offsets untouched throughout.
+The governor drops the core offset while idle so the card can reach P8, then
+restores the profile offset on load. A non-zero core offset can keep the card in
+P0 with full memory clocks; the memory offset and power limit remain applied.
 
 Pass `--no-sync-governor` to leave the drop-in alone.
 
@@ -124,9 +121,9 @@ boot — but see the warning below before enabling it.
 - VF offsets shift the whole curve, so the effective clock under load can end
   up above `clock_max` unless a lock is in force. That is why a tuned profile
   should normally set a clock bound too.
-- Power limit and memory offset survive an idle-governor clamp/release cycle
-  untouched. The core offset is deliberately dropped while idle and restored
-  on load, so the card can reach P8 — see the governor's README.
+- Power limit and memory offset survive an idle-governor clamp/release cycle.
+  The core offset is cleared while idle and restored on load — see the
+  governor's README.
 - Values that a profile omits are left exactly as they are — a profile is not
   a full reset. Use `cmp-tune reset` for that, or a profile with no keys
   (`[stock]`).

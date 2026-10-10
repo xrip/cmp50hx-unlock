@@ -78,7 +78,7 @@ Defaults are conservative. Override with a systemd drop-in
 | `CMP_POLL` | `5` | seconds between samples; also the worst-case delay before a new job gets full clocks |
 | `CMP_IDLE_AFTER` | `6` | consecutive idle polls before clamping (6 × 5 s = 30 s) |
 | `CMP_UTIL` | `5` | utilisation percent still treated as idle |
-| `CMP_LOAD_CORE_OFFSET` | unset | core VF offset to restore on load; while idle the offset is set to 0 so the card can reach P8. Written by `cmp-tune apply` |
+| `CMP_LOAD_CORE_OFFSET` | unset | core VF offset to restore on load; while idle it is set to 0 so the card can reach P8. Written by `cmp-tune apply` |
 | `CMP_LOAD_MEM_OFFSET` | unset | memory VF offset applied by the C governor at start |
 | `CMP_LOAD_POWER_W` | unset | power limit in watts applied by the C governor at start |
 | `CMP_LOAD_CLOCK` | unset | optional NVML clock range to restore on load; it is cleared before forcing P8 |
@@ -138,15 +138,17 @@ Environment=CMP_LOAD_CLOCK=2100
 ```
 
 Then the card goes 2100 MHz under load → P8/645 MHz idle → back to exactly
-2100 MHz, with the power limit and both offsets untouched throughout.
+2100 MHz. The power limit and memory offset stay set; the core offset is
+cleared for idle and restored on load.
 `CMP_LOAD_CLOCK` also accepts a range, e.g. `1700,1980` to match
 `vfctl set-range`.
 
 ### Why the core offset is dropped while idle
 
 A non-zero **core** VF offset pins the card in P0, and in P0 the memory clock
-never steps down — so a tuned card would idle at ~40 W instead of ~1.8 W even
-with P8 requested. Measured, core offset cleared before the P8 request:
+never steps down — so a tuned card would idle at about 40 W instead of about
+1.8 W even with P8 requested. The governor clears the core offset before the
+P8 request:
 
 | core offset | mem offset | P-state | memory | power |
 |---|---|---|---|---|
@@ -158,8 +160,8 @@ with P8 requested. Measured, core offset cleared before the P8 request:
 
 The memory offset makes no difference to this; the core offset must be dropped
 before the P8 request. The governor restores `CMP_LOAD_CORE_OFFSET` on release.
-Your memory tuning is never touched. NVML has no P-state setter, but the
-private NVAPI entry point does provide one, which is what this governor calls.
+Memory tuning is never touched. NVML has no P-state setter, but the private
+NVAPI entry point does, which is what this governor calls.
 
 Apply the vfctl profile before or after starting the governor. If the profile
 sets a locked core clock, let `cmp-tune` create the `CMP_LOAD_CLOCK` drop-in so
