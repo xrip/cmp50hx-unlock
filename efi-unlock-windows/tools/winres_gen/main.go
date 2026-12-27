@@ -18,8 +18,8 @@ func main() {
 	}
 	rs := winres.ResourceSet{}
 	am := winres.AppManifest{
-		Identity:            winres.AssemblyIdentity{Name: "40HX.Installer", Version: [4]uint16{3, 1, 0, 0}},
-		Description:         "CMP 50HX Unlock Manager (compute unlock + PCIe Gen2)",
+		Identity:            winres.AssemblyIdentity{Name: "40HX.Installer", Version: [4]uint16{3, 2, 0, 0}},
+		Description:         "CMP 50HX Unlock Manager (compute unlock + PCIe Gen3/Gen2)",
 		UseCommonControlsV6: true,
 		DPIAwareness:        winres.DPIPerMonitorV2,
 		ExecutionLevel:      winres.AsInvoker,
