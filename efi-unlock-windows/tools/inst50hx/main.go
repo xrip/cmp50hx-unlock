@@ -99,7 +99,7 @@ func main() {
 	needAdmin := true
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "-gen2", "-gspensure", "-status", "-h", "-help", "--help":
+		case "-gen2", "-gen3", "-gen2only", "-gspensure", "-status", "-h", "-help", "--help":
 			needAdmin = false
 		}
 		// -task requires admin (GUI double-click auto-UAC; gen2/status etc. read-only or called by SYSTEM task — no admin needed)
@@ -118,7 +118,15 @@ func main() {
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "-gen2":
+		case "-gen2", "-gen3", "-gen2only":
+			// -gen3 / -gen2only persist the target generation (HKLM\SOFTWARE\50HXUnlock\PcieTargetGen);
+			// plain -gen2 (the logon task) reads it back, defaulting to Gen3 with Gen2 fallback.
+			if hasArg("-gen3") {
+				_ = hxcore.SetConfigInt("PcieTargetGen", 3)
+			}
+			if hasArg("-gen2only") {
+				_ = hxcore.SetConfigInt("PcieTargetGen", 2)
+			}
 			gen2Main()
 			// v3.0.1: Resident guardian — started by the logon task with -guard; the driver stays loaded and Gen2 is self-checked every minute
 			if hasArg("-guard") && hxcore.DriverStrategy() == hxcore.DriverStrategyResident {
@@ -305,7 +313,9 @@ func argIndex(name string) int {
 func printHelp() {
 	fmt.Println("CMP 50HX Windows one-click unlock installer")
 	fmt.Println("  Usage: 50HXInstaller.exe            # install (requires admin)")
-	fmt.Println("         50HXInstaller.exe -gen2      # run Gen2 unlock now")
+	fmt.Println("         50HXInstaller.exe -gen2      # run PCIe unlock now (target gen from policy, default Gen3 with Gen2 fallback)")
+	fmt.Println("         50HXInstaller.exe -gen3      # set target Gen3 (persisted) and run now")
+	fmt.Println("         50HXInstaller.exe -gen2only  # set target Gen2-only (persisted) and run now")
 	fmt.Println("         50HXInstaller.exe -efi FILE  # install a signed EFI image")
 	fmt.Println("         50HXInstaller.exe -uninstall # uninstall")
 	fmt.Println("         50HXInstaller.exe -status    # print status")
@@ -1117,7 +1127,14 @@ func setRunKey() {
 		return
 	}
 	abs, _ := filepath.Abs(exe)
-	val := fmt.Sprintf("\"%s\" -gen2 -silent", abs)
+	// Explicit target flag in the auto-start command: -gen3 when the
+	// policy targets Gen3 (self-describing, does not depend on the
+	// persisted PcieTargetGen value surviving), else the proven -gen2.
+	genFlag := "-gen2"
+	if hxcore.PcieTargetGen() >= 3 {
+		genFlag = "-gen3"
+	}
+	val := fmt.Sprintf("\"%s\" %s -silent", abs, genFlag)
 	k, err := registry.OpenKey(registry.CURRENT_USER,
 		`Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE)
 	if err != nil {
@@ -1172,10 +1189,14 @@ func setupGen2Task() error {
 	}
 	abs, _ := filepath.Abs(exe)
 	tn := gen2TaskName
+	genFlag := "-gen2"
+	if hxcore.PcieTargetGen() >= 3 {
+		genFlag = "-gen3"
+	}
 	var lastErr string
 	for attempt := 1; attempt <= 3; attempt++ {
 		out, cerr := hxcore.RunOut("schtasks.exe", "/create", "/tn", tn,
-			"/tr", fmt.Sprintf("\"%s\" -gen2 -silent -guard", abs),
+			"/tr", fmt.Sprintf("\"%s\" %s -silent -guard", abs, genFlag),
 			"/sc", "onlogon", "/ru", "SYSTEM", "/delay", "0000:30", "/f")
 		// Authoritative verdict = exit code 0. The task is written to the scheduler service (the "SUCCESS/success" string is unreliable on Chinese machines - do not depend on it).
 		// Only a non-zero exit code counts as a real failure; exit code 0 is always treated as success, with no second query (avoids false reports from the submit-delay race).
@@ -1218,6 +1239,9 @@ func gen2Main() {
 	waitForNvDriver(60 * time.Second)
 
 	ensureGspSilent()
+	if hxcore.PcieTargetGen() >= 3 {
+		hxcore.EnsurePcieGen3Registry()
+	}
 	defer cleanupByovd() // registered first -> runs last (after handle Close); also runs on failure
 
 	// The driver files may have been deleted by the previous remove-when-done; re-extract from embed each time
@@ -1293,13 +1317,32 @@ func gen2Main() {
 		fmt.Printf("[Gen2] LNKCAP=0x%08X LNKCTL=0x%08X LNKCTL2=0x%08X (target Gen%d)\n",
 			rd(cap+0x0C), rd(cap+0x10), rd(cap+0x30), rd(cap+0x30)&0xF)
 	}
-	if cur >= 2 {
-		fmt.Println("[Gen2] Already at Gen2, no action required.")
-		hxcore.WriteGen2Status(fmt.Sprintf("OK Gen2, no action required: current link is Gen%d\nrun identity: %s\n50HX location: %02x:%02x.%x\n",
-			cur, map[bool]string{true: "administrator/SYSTEM", false: "normal user (limited)"}[isAdmin()],
-			gpuBus, (gpuBDF>>3)&0x1F, gpuBDF&7))
-		gen2Notify("PCIe is Gen" + fmt.Sprint(cur) + ", no action required.")
-		return
+	targetGen := hxcore.PcieTargetGen()
+	{
+		capGen, tlsNow := uint32(0), uint32(0)
+		if cap := hxcore.PcieCap(wh, gpuBDF); cap != 0 {
+			if v, err := hxcore.PciRd(wh, gpuBDF, cap+0x0C); err == nil {
+				capGen = v & 0xF
+			}
+			if v, err := hxcore.PciRd(wh, gpuBDF, cap+0x30); err == nil {
+				tlsNow = v & 0xF
+			}
+		}
+		fmt.Printf("[Gen2] target Gen%d (CAP=Gen%d TLS=Gen%d current=Gen%d)\n", targetGen, capGen, tlsNow, cur)
+		// Gen2: CAP+TLS configured is enough (idle Gen1 downshift is normal).
+		// Gen3: the link does NOT train up to TLS=3 by itself under load on
+		// TU102 (verified: sustained 3.3 GB/s DMA stays at Gen1), so only a
+		// live Gen3 link counts as done - otherwise fall through to the
+		// pulse/RM training below.
+		if capGen >= targetGen && (tlsNow >= targetGen || cur >= targetGen) &&
+			(targetGen <= 2 || cur >= targetGen) {
+			fmt.Printf("[Gen2] Already configured for Gen%d, no action required.\n", targetGen)
+			hxcore.WriteGen2Status(fmt.Sprintf("OK Gen%d configured, no action required: current link is Gen%d\nrun identity: %s\n50HX location: %02x:%02x.%x\n",
+				targetGen, cur, map[bool]string{true: "administrator/SYSTEM", false: "normal user (limited)"}[isAdmin()],
+				gpuBus, (gpuBDF>>3)&0x1F, gpuBDF&7))
+			gen2Notify("PCIe is Gen" + fmt.Sprint(cur) + " (target Gen" + fmt.Sprint(targetGen) + "), no action required.")
+			return
+		}
 	}
 
 	// 1. PL0 writes (BAR0) - via ThrottleStop physical-memory writes
@@ -1345,7 +1388,20 @@ func gen2Main() {
 	} else {
 		fmt.Printf("[Gen2][!] XP3G PLM gate not open (0x8E1B0=0x%08X after 10s); XP3G writes will likely drop\n", gate)
 	}
-	gen2WritePL0(th, bar0Phys)
+	// Gen3 fuse stage (volatile shadows, CMP 40HX method): must run before
+	// the policy writes/kick. On any block/failure the run continues with
+	// the proven Gen2 policy instead of aborting.
+	effectiveGen := targetGen
+	if targetGen >= 3 {
+		fmt.Println("[Gen3] Clearing Gen3-disable fuse shadows (volatile, no OTP writes)...")
+		if hxcore.ClearGen3Fuses(th, bar0Phys) {
+			fmt.Println("[Gen3] fuse stage PASS")
+		} else {
+			fmt.Println("[Gen3] fuse stage blocked/failed - falling back to Gen2 policy this run")
+			effectiveGen = 2
+		}
+	}
+	gen2WritePL0(th, bar0Phys, effectiveGen)
 
 	root := hxcore.FindRootPort(wh, gpuBus)
 	if root == 0xFFFFFFFF {
@@ -1372,7 +1428,7 @@ func gen2Main() {
 				} else {
 					fmt.Println("[Gen2][!] adoption failed -> automatically running Link Disable fallback (Gen2AutoHard is enabled by default; see README to disable)")
 				}
-				gen2HardFallback(&th, &wh, gpuBDF, bar0Phys, root)
+				gen2HardFallback(&th, &wh, gpuBDF, bar0Phys, root, effectiveGen)
 				return
 			}
 			fmt.Printf("[Gen2][!] LNKCAP still Gen%d after the adoption kick (gate=0x%08X; one-shot consumed this power cycle?); cold-boot (full power off) and retry\n", lc&0xF, gate)
@@ -1383,9 +1439,13 @@ func gen2Main() {
 			return
 		}
 		fmt.Printf("[Gen2] adoption OK: LNKCAP max speed = Gen%d\n", lc&0xF)
+		if effectiveGen >= 3 && (lc&0xF) < 3 {
+			fmt.Printf("[Gen3] adoption came back Gen%d (capability clamped) - training Gen2 instead\n", lc&0xF)
+			effectiveGen = 2
+		}
 	}
 
-	// 2. LNKCTL2 TLS=2 (GPU + root)
+	// 2. LNKCTL2 TLS=<effectiveGen> (GPU + root)
 	for _, b := range []struct {
 		bdf uint32
 		tag string
@@ -1400,10 +1460,10 @@ func gen2Main() {
 		// v2.6.0: read-modify-write - only change TLS (bits 3:0), preserve the rest (matches the python version).
 		// Previously the direct write of {2,0} cleared the upper 12 bits; some VBIOS depend on them, causing link abnormalities.
 		curRaw, _ := hxcore.PciRd(wh, b.bdf, cap+0x30)
-		nv := uint16(curRaw&0xFFF0) | 2
+		nv := uint16(curRaw&0xFFF0) | uint16(effectiveGen)
 		hxcore.PciWr(wh, b.bdf, cap+0x30, []byte{byte(nv), byte(nv >> 8)})
 		rb, _ := hxcore.PciRd(wh, b.bdf, cap+0x30)
-		fmt.Printf("  %s LNKCTL2 TLS=2 (0x%04X -> 0x%04X, read-back TLS=%d)\n", b.tag, curRaw&0xFFFF, rb&0xFFFF, rb&0xF)
+		fmt.Printf("  %s LNKCTL2 TLS=%d (0x%04X -> 0x%04X, read-back TLS=%d)\n", b.tag, effectiveGen, curRaw&0xFFFF, rb&0xFFFF, rb&0xF)
 	}
 
 	// 3. UPGRADE retrain: clear bit -> set bit pulse (setting the bit alone does not work on the 50HX)
@@ -1436,9 +1496,60 @@ func gen2Main() {
 		retrain(bdf)
 		time.Sleep(2200 * time.Millisecond)
 		cur = hxcore.LinkSpeed(wh, gpuBDF)
-		if cur >= 2 {
+		if cur >= effectiveGen {
 			break
 		}
+	}
+
+	// Gen3 pulses did not train: RM SET_PCIE_SPEED in forced P8 is the
+	// driver-coordinated training path (verified on hardware 2026-12-27:
+	// in P0 the RM request returns 0x56, in P8 it trains Gen2 then Gen3).
+	if effectiveGen >= 3 && cur < 3 {
+		fmt.Println("[Gen3] retrain pulses did not train - trying RM SET_PCIE_SPEED in forced P8...")
+		if release, ok := hxcore.ForcePstateP8(gpuBus); ok {
+			trainedRM := hxcore.TrainPCIeRM(gpuBDF, 3)
+			release()
+			if trainedRM {
+				cur = hxcore.LinkSpeed(wh, gpuBDF)
+				fmt.Printf("[Gen3] RM training reached Gen%d\n", cur)
+			} else {
+				fmt.Println("[Gen3] RM training did not reach Gen3")
+			}
+		} else {
+			fmt.Println("[Gen3] NVAPI ForcePstate(P8) unavailable - skipping RM training")
+		}
+	}
+
+	// Still not trained: try the Stage2 Link Disable path at Gen3
+	// (full LTSSM restart with the Gen3 policy held). Only when
+	// Stage2 is disabled fall through to the TLS=2 pulse fallback below.
+	if effectiveGen >= 3 && cur < 3 && (hasArg("-hard") || gen2AutoHardEnabled()) {
+		fmt.Println("[Gen3] retrain pulses did not train Gen3 -> Link Disable fallback at Gen3 (Stage2)")
+		gen2HardFallback(&th, &wh, gpuBDF, bar0Phys, root, 3)
+		return
+	}
+
+	// Gen3 -> Gen2 fallback: 8 GT/s training did not take on this
+	// slot/riser/cable — drop TLS to Gen2 and retrain there instead of
+	// leaving the link half-configured at a Gen3 target.
+	if effectiveGen >= 3 && cur < 3 {
+		fmt.Println("[Gen3] 8 GT/s training did not take - falling back to Gen2 (TLS=2 + retrain)")
+		gen2SetTLS(wh, gpuBDF, 2)
+		gen2SetTLS(wh, root, 2)
+		for attempt := 0; attempt < 3; attempt++ {
+			bdf, tag := gpuBDF, "GPU"
+			if attempt%2 == 0 && root != 0xFFFFFFFF {
+				bdf, tag = root, "ROOT"
+			}
+			fmt.Printf("[Gen3] Gen2-fallback retrain #%d (%s end)...\n", attempt+1, tag)
+			retrain(bdf)
+			time.Sleep(2200 * time.Millisecond)
+			cur = hxcore.LinkSpeed(wh, gpuBDF)
+			if cur >= 2 {
+				break
+			}
+		}
+		effectiveGen = 2
 	}
 
 	// v2.6.0: verdict correction - drivers/ASPM will downshift the link to Gen1 when idle; only looking at the current
@@ -1463,29 +1574,33 @@ func gen2Main() {
 	//     (machines where 50HX is the only display card and a few seconds of black screen after logon is not desired can disable it)
 	//   - Manual -hard kept: cur<2 forces this path (no longer requires tls>=2).
 	// During Link Disable nvidia-smi briefly reports "GPU is lost"; automatic PnP restore runs afterwards.
-	if cur < 2 && (hasArg("-hard") || gen2AutoHardEnabled()) {
+	if cur < effectiveGen && (hasArg("-hard") || gen2AutoHardEnabled()) {
 		if hasArg("-hard") {
 			fmt.Println("[Gen2] retrain did not succeed -> -hard explicitly triggers Link Disable fallback")
 		} else {
 			fmt.Println("[Gen2] retrain did not succeed -> automatically running Link Disable fallback (Gen2AutoHard is enabled by default; see README section 2.5 to disable)")
 		}
-		gen2HardFallback(&th, &wh, gpuBDF, bar0Phys, root)
+		gen2HardFallback(&th, &wh, gpuBDF, bar0Phys, root, effectiveGen)
 		return
 	}
 	gen2Verdict := ""
 	unlocked := false
 	switch {
-	case cur >= 2:
+	case effectiveGen >= 3 && cur >= 3:
+		unlocked = true
+		fmt.Printf("[Gen3] *** GEN3 ACHIEVED (Gen%d) ***\n", cur)
+		gen2Verdict = fmt.Sprintf("OK Gen3 success: current link Gen%d", cur)
+	case cur >= effectiveGen:
 		unlocked = true
 		fmt.Printf("[Gen2] *** GEN2 ACHIEVED (Gen%d) ***\n", cur)
 		gen2Verdict = fmt.Sprintf("OK Gen2 success: current link Gen%d", cur)
-	case tls >= 2:
+	case tls >= effectiveGen:
 		unlocked = true
-		fmt.Printf("[Gen2] TLS=Gen%d but current Gen%d - idle power saving downshift (under load the link automatically returns to Gen2)\n", tls, cur)
-		gen2Verdict = fmt.Sprintf("OK Gen2 configured (TLS=Gen%d): current Gen%d is idle power saving downshift; under load it automatically returns to Gen2", tls, cur)
+		fmt.Printf("[Gen2] TLS=Gen%d but current Gen%d - idle power saving downshift (under load the link automatically returns to Gen%d)\n", tls, cur, effectiveGen)
+		gen2Verdict = fmt.Sprintf("OK Gen%d configured (TLS=Gen%d): current Gen%d is idle power saving downshift; under load it automatically returns to Gen%d", effectiveGen, tls, cur, effectiveGen)
 	default:
 		fmt.Printf("[Gen2] still at Gen%d (TLS=Gen%d), unlock failed. Please send the log.\n", cur, tls)
-		gen2Verdict = fmt.Sprintf("FAIL Gen2: still at Gen%d (TLS=Gen%d; all PL0 writes OK but TLS not sticking, usually because the driver/GSP is holding the link policy - the registered logon task will automatically run the Stage2 fallback; if the task is not registered it will not auto-run, register it then retry; see README section 5.2)", cur, tls)
+		gen2Verdict = fmt.Sprintf("FAIL Gen%d: still at Gen%d (TLS=Gen%d; all PL0 writes OK but TLS not sticking, usually because the driver/GSP is holding the link policy - the registered logon task will automatically run the Stage2 fallback; if the task is not registered it will not auto-run, register it then retry; see README section 5.2)", effectiveGen, cur, tls)
 	}
 	// v2.6.0: on success clear any leftover retry task; on failure schedule an automatic retry per policy (see hxcore config for count / interval).
 	// v3.0.1: resident-guardian mode does not preclude the one-shot retry task - the guardian process retries every minute.
@@ -1508,9 +1623,9 @@ func gen2Main() {
 		icon := uint(mbIconInfo)
 		txt := fmt.Sprintf("PCIe link: current Gen%d (target TLS=Gen%d)\n", cur, tls)
 		if unlocked {
-			txt += "=== GEN2 UNLOCK SUCCESS ==="
-			if cur < 2 {
-				txt += "\n(current is idle power saving downshift; under load the link automatically returns to Gen2)"
+			txt += fmt.Sprintf("=== GEN%d UNLOCK SUCCESS ===", effectiveGen)
+			if cur < effectiveGen {
+				txt += fmt.Sprintf("\n(current is idle power saving downshift; under load the link automatically returns to Gen%d)", effectiveGen)
 			}
 		} else {
 			txt += "still at Gen1, unlock failed (see log)."
@@ -1531,10 +1646,10 @@ func residentGuard() {
 	for {
 		time.Sleep(gen2GuardInterval)
 		st := hxcore.ReadUnlockStateV2(0, 0)
-		if st.TLS >= 2 {
+		if st.TLS >= hxcore.PcieTargetGen() {
 			continue // target still in place: idle downshift is normal, leave it alone
 		}
-		fmt.Println("[guardian] Detected TLS<2 - Gen2 unlock configuration lost, automatically re-running unlock...")
+		fmt.Printf("[guardian] Detected TLS<Gen%d - PCIe unlock configuration lost, automatically re-running unlock...\n", hxcore.PcieTargetGen())
 		gen2Main()
 	}
 }
@@ -1548,7 +1663,7 @@ func residentGuard() {
 //   Retrain-ONLY (no second LD, to keep driver health) -> restart NVDisplay.ContainerLocalSystem.
 // The code layer cannot tell whether "current Gen1" is an idle downshift or a true failed train, so -hard is left to manual judgement.
 
-func gen2WritePL0(th syscall.Handle, bar0Phys uint64) bool {
+func gen2WritePL0(th syscall.Handle, bar0Phys uint64, gen uint32) bool {
 	// Proven sequence (Linux X79 host, 2026-09-13): the PCIe policy
 	// registers FIRST, then the one-shot XVE_LTSSM adoption kick LAST.
 	// The kick makes the card latch whatever policy is currently
@@ -1565,14 +1680,26 @@ func gen2WritePL0(th syscall.Handle, bar0Phys uint64) bool {
 		val  uint32 // bits to set
 		name string
 	}
+	// Target generation: Gen2 = the proven values; Gen3 additionally
+	// clears CYA bit3 (DIS_G3), programs MAX_RATE/PL_LINK_RATE = 3, and
+	// clears PRIV_MISC_1 bit31 — the TU102 Gen3 capability gate (verified
+	// on hardware 2026-12-27: with bit31 set the adoption clamps to Gen2
+	// even with the Gen3 fuse trio cleared; clearing it yields
+	// LNKCAP=Gen3, LNKCAP2=0xE, VSEC=0x1801).
+	cyaClr := uint32(1 << 2)
+	privClr := uint32((1 << 12) | (1 << 14))
+	if gen >= 3 {
+		cyaClr |= 1 << 3
+		privClr |= 1 << 31
+	}
 	regs := []pl0ent{
-		{0x8841C, (1 << 12) | (1 << 14), (1 << 11) | (1 << 13), "PRIV_MISC_1 GEN2_EN"},
+		{0x8841C, privClr, (1 << 11) | (1 << 13), fmt.Sprintf("PRIV_MISC_1 GEN_EN clr=0x%x", privClr)},
 		{0x88610, 1 << 12, 1, "VSEC_HIERARCHY"},
-		{0x8C2C0, 1 << 2, 0, "CYA_0 bit2=0"},
+		{0x8C2C0, cyaClr, 0, fmt.Sprintf("CYA_0 clear bits=0x%x", cyaClr)},
 		{0x8E120, 0xFFFFFFFF, 0, "XP3G_VAL0=0"},
 		{0x8E110, 0xFFFFFFFF, 1, "XP3G_OVR0=1"},
-		{0x8C040, 0x000C0000, 2 << 18, "LINK_CONFIG_0 MAX_RATE=2"},
-		{0x8C1C0, 0x00060000, 0x00040000, "PL_LINK_RATE GEN2"},
+		{0x8C040, 0x000C0000, gen << 18, fmt.Sprintf("LINK_CONFIG_0 MAX_RATE=%d", gen)},
+		{0x8C1C0, 0x00060000, gen << 17, fmt.Sprintf("PL_LINK_RATE GEN%d", gen)},
 	}
 	// v3.1.2: reachability guard — with the link down (Root Link Disable,
 	// lost device) every BAR0 read returns 0xffffffff; writing then is pure
@@ -1657,8 +1784,8 @@ func gen2RetrainPulse(wh syscall.Handle, bdf uint32) {
 	_ = hxcore.PciWr(wh, bdf, cap+0x10, buf2)
 }
 
-// Root Link Disable loop (PL0 + TLS held) - makes LNKCAP.max=2 train up to Gen2
-func gen2RootLinkDisable(th syscall.Handle, wh *syscall.Handle, gpuBDF uint32, bar0Phys uint64, root uint32) {
+// Root Link Disable loop (PL0 + TLS held) - makes LNKCAP.max train up to the target generation
+func gen2RootLinkDisable(th syscall.Handle, wh *syscall.Handle, gpuBDF uint32, bar0Phys uint64, root uint32, gen uint32) {
 	if root == 0xFFFFFFFF {
 		fmt.Println("    [warn] no root port, skipped Link Disable")
 		return
@@ -1674,9 +1801,9 @@ func gen2RootLinkDisable(th syscall.Handle, wh *syscall.Handle, gpuBDF uint32, b
 	// up — BAR0 and the GPU config space die with the link (#48 Stage2 log:
 	// every read 0xffffffff while disabled). The card re-adopts the
 	// programmed policy when the link retrains on the re-enable.
-	gen2WritePL0(th, bar0Phys)
-	gen2SetTLS(*wh, root, 2)
-	gen2SetTLS(*wh, gpuBDF, 2)
+	gen2WritePL0(th, bar0Phys, gen)
+	gen2SetTLS(*wh, root, uint16(gen))
+	gen2SetTLS(*wh, gpuBDF, uint16(gen))
 	lo := uint16(ctl & 0xFFFF)
 	set := lo | 0x10 // bit4 = Link Disable
 	_ = hxcore.PciWr(*wh, root, cap+0x10, []byte{byte(set), byte(set >> 8)})
@@ -1771,7 +1898,7 @@ func gen2RestoreGPULnkctl(wh syscall.Handle, gpuBDF uint32) {
 }
 
 // Stage2 orchestration: LD -> retrain -> PnP restore -> retrain-only -> NVDisplay restart. Writes its own verdict.
-func gen2HardFallback(th, wh *syscall.Handle, gpuBDF uint32, bar0Phys uint64, root uint32) {
+func gen2HardFallback(th, wh *syscall.Handle, gpuBDF uint32, bar0Phys uint64, root uint32, gen uint32) {
 	fmt.Println("\n[Gen2 -hard] === Link Disable fallback path (Stage 2) ===")
 	fmt.Println("[Gen2 -hard] WARNING: this path causes nvidia-smi to briefly report 'GPU is lost' (instant link drop + driver reset),")
 	fmt.Println("[Gen2 -hard] and after a few seconds PnP restore runs. Only use manually after confirming that retrain-only does not work on your hardware.")
@@ -1782,25 +1909,25 @@ func gen2HardFallback(th, wh *syscall.Handle, gpuBDF uint32, bar0Phys uint64, ro
 	fmt.Printf("[Gen2 -hard] BAR0 = 0x%08X\n", bar0Phys)
 	didLD := false
 	// 1. re-assert PL0
-	gen2WritePL0(*th, bar0Phys)
+	gen2WritePL0(*th, bar0Phys, gen)
 	// 2. Root Link Disable loop
 	if root != 0xFFFFFFFF {
-		gen2RootLinkDisable(*th, wh, gpuBDF, bar0Phys, root)
+		gen2RootLinkDisable(*th, wh, gpuBDF, bar0Phys, root, gen)
 		didLD = true
 	}
 	cur := hxcore.LinkSpeed(*wh, gpuBDF)
 	fmt.Printf("[Gen2 -hard] After Link Disable: Gen%d\n", cur)
 	// 3. Still Gen1 -> alternating retrain pulses for up to 6 rounds
-	if cur < 2 {
+	if cur < gen {
 		for i := 0; i < 6; i++ {
 			// Community byovd.py: if retrain round 3 (i==2) is still Gen1, run one more Link Disable loop
-			if i == 2 && cur < 2 && root != 0xFFFFFFFF {
+			if i == 2 && cur < gen && root != 0xFFFFFFFF {
 				fmt.Println("[Gen2 -hard] retrain still failed -> second Link Disable loop")
-				gen2RootLinkDisable(*th, wh, gpuBDF, bar0Phys, root)
+				gen2RootLinkDisable(*th, wh, gpuBDF, bar0Phys, root, gen)
 			}
-			gen2WritePL0(*th, bar0Phys)
-			gen2SetTLS(*wh, root, 2)
-			gen2SetTLS(*wh, gpuBDF, 2)
+			gen2WritePL0(*th, bar0Phys, gen)
+			gen2SetTLS(*wh, root, uint16(gen))
+			gen2SetTLS(*wh, gpuBDF, uint16(gen))
 			bdf := gpuBDF
 			tag := "GPU"
 			if root != 0xFFFFFFFF && i%2 == 0 {
@@ -1810,7 +1937,7 @@ func gen2HardFallback(th, wh *syscall.Handle, gpuBDF uint32, bar0Phys uint64, ro
 			gen2RetrainPulse(*wh, bdf)
 			time.Sleep(2200 * time.Millisecond)
 			cur = hxcore.LinkSpeed(*wh, gpuBDF)
-			if cur >= 2 {
+			if cur >= gen {
 				break
 			}
 		}
@@ -1819,15 +1946,15 @@ func gen2HardFallback(th, wh *syscall.Handle, gpuBDF uint32, bar0Phys uint64, ro
 	// v2.6.0: unconditionally restore whenever Link Disable was performed (previously only restored on success -
 	// on failure the GPU would hang in the lost state, forcing the user to manually disable/enable in Device Manager, a common source of community complaints)
 	if didLD {
-		if cur >= 2 {
-			fmt.Println("[Gen2 -hard] Trained to Gen2, running PnP restore + NVDisplay restart")
+		if cur >= gen {
+			fmt.Printf("[Gen2 -hard] Trained to Gen%d, running PnP restore + NVDisplay restart\n", gen)
 		} else {
 			fmt.Println("[Gen2 -hard] Training did not succeed; still running PnP restore to ensure the GPU returns to a normal state")
 		}
 		gen2PnpRecover40HX()
 		if !gen2ReopenDrivers(th, wh) {
 			fmt.Println("[Gen2 -hard][!] driver reopen failed, aborted subsequent restore")
-			gen2VerdictHard(gpuBDF, cur, false)
+			gen2VerdictHard(gpuBDF, cur, gen, false)
 			return
 		}
 		time.Sleep(3000 * time.Millisecond)
@@ -1863,12 +1990,12 @@ func gen2HardFallback(th, wh *syscall.Handle, gpuBDF uint32, bar0Phys uint64, ro
 		} else if !gateOpen {
 			fmt.Println("[Gen2 -hard] device back but XP3G gate stayed closed through the re-init window")
 		}
-		gen2WritePL0(*th, bar0Phys)
-		gen2SetTLS(*wh, root, 2)
-		gen2SetTLS(*wh, gpuBDF, 2)
+		gen2WritePL0(*th, bar0Phys, gen)
+		gen2SetTLS(*wh, root, uint16(gen))
+		gen2SetTLS(*wh, gpuBDF, uint16(gen))
 		for i := 0; i < 6; i++ {
 			cur = hxcore.LinkSpeed(*wh, gpuBDF)
-			if cur >= 2 {
+			if cur >= gen {
 				break
 			}
 			bdf := gpuBDF
@@ -1883,10 +2010,10 @@ func gen2HardFallback(th, wh *syscall.Handle, gpuBDF uint32, bar0Phys uint64, ro
 		cur = hxcore.LinkSpeed(*wh, gpuBDF)
 		fmt.Printf("[Gen2 -hard] After PnP restore: Gen%d\n", cur)
 	}
-	gen2VerdictHard(gpuBDF, cur, cur >= 2)
+	gen2VerdictHard(gpuBDF, cur, gen, cur >= gen)
 }
 
-func gen2VerdictHard(gpuBDF uint32, cur uint32, success bool) {
+func gen2VerdictHard(gpuBDF uint32, cur uint32, gen uint32, success bool) {
 	// v2.6.0: same retry policy as Stage1 verdict - on success clear the retry task; on failure reschedule within the budget
 	if success {
 		deleteGen2Retry()
@@ -1895,7 +2022,7 @@ func gen2VerdictHard(gpuBDF uint32, cur uint32, success bool) {
 	}
 	gpuBus := (gpuBDF >> 8) & 0xFF
 	st := fmt.Sprintf("Verdict (Link Disable fallback): %s\n50HX location: %02x:%02x.%x\nLink: current Gen%d\ndrivers: ThrottleStop=OK WinRing0=OK (BYOVD, clean up per policy)\n",
-		map[bool]string{true: "OK Gen2 success", false: "FAIL Gen2 (see log / post to community)"}[success],
+		map[bool]string{true: fmt.Sprintf("OK Gen%d success", gen), false: fmt.Sprintf("FAIL Gen%d (see log / post to community)", gen)}[success],
 		gpuBus, (gpuBDF>>3)&0x1F, gpuBDF&7, cur)
 	if wErr := hxcore.WriteGen2Status(st); wErr != nil {
 		fmt.Printf("[Gen2 -hard] status write failed: %v\n", wErr)
@@ -1904,7 +2031,7 @@ func gen2VerdictHard(gpuBDF uint32, cur uint32, success bool) {
 		icon := uint(mbIconInfo)
 		txt := fmt.Sprintf("Gen2 fallback: current Gen%d\n", cur)
 		if success {
-			txt += "=== GEN2 UNLOCK SUCCESS ==="
+			txt += fmt.Sprintf("=== GEN%d UNLOCK SUCCESS ===", gen)
 		} else {
 			txt += "still at Gen1, fallback did not succeed (see log)."
 			icon = mbIconError

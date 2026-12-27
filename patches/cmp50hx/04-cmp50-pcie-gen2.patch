@@ -12,7 +12,7 @@ diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
  
  #include <sound/core.h>             /* HDA struct snd_card */
  
-@@ -1363,6 +1367,367 @@
+@@ -1363,6 +1367,373 @@
  }
  
  /*
@@ -197,8 +197,12 @@ diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
 +    for (adopt_try = 0; adopt_try < 50; adopt_try++)
 +    {
 +        misc1 = readl(bar0 + 0x8841c);
++        /* Gen3 additionally clears PRIV_MISC_1 bit31 (TU102 Gen3 gate;
++         * with it set the adoption clamps to Gen2 - verified on hardware
++         * 2026-12-27). */
 +        writel((misc1 | ((1U << 11) | (1U << 13))) &
-+                   ~((1U << 12) | (1U << 14)),
++                   ~(((1U << 12) | (1U << 14)) |
++                     ((target_gen >= 3U) ? (1U << 31) : 0U)),
 +               bar0 + 0x8841c);
 +        writel(0U, bar0 + 0x8e120);
 +        writel(1U, bar0 + 0x8e110);
@@ -217,6 +221,8 @@ diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
 +        policy_ok =
 +            (readl(bar0 + 0x8e110) == 1U) &&
 +            ((readl(bar0 + 0x8841c) & ((1U << 12) | (1U << 14))) == 0U) &&
++            ((target_gen < 3U) ||
++             ((readl(bar0 + 0x8841c) & (1U << 31)) == 0U)) &&
 +            ((readl(bar0 + 0x8841c) & ((1U << 11) | (1U << 13))) ==
 +                ((1U << 11) | (1U << 13))) &&
 +            ((readl(bar0 + 0x88610) & ((1U << 12) | 1U)) == 1U) &&
@@ -380,7 +386,7 @@ diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
   * Brings up the device on the first file open. Assumes nvl->ldata_lock is held.
   */
  int nv_start_device(nv_state_t *nv, nvidia_stack_t *sp)
-@@ -1521,6 +1886,8 @@
+@@ -1521,6 +1892,8 @@
          goto failed_release_irq;
      }
  

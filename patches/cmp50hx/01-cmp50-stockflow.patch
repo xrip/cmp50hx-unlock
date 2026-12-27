@@ -1205,7 +1205,7 @@ diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_falcon_tu102.c
 diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
 --- a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
 +++ b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
-@@ -40,6 +40,514 @@
+@@ -40,6 +40,526 @@
  #include "crashcat/crashcat_report.h"
  
  #include "published/turing/tu102/dev_gsp.h"
@@ -1515,6 +1515,16 @@ diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/
 +        ((targetGen >= 3U) ? (1U << 3) : 0U);
 +    const char *pcieTag = (targetGen >= 3U) ? "CMP50_GEN3" : "CMP50_GEN2";
 +
++    /*
++     * TU102 Gen3 gate (verified on hardware 2026-12-27, Windows probe):
++     * PRIV_MISC_1 bit31 must be clear or the LTSSM adoption clamps the
++     * capability to Gen2 even with the Gen3 fuse trio cleared and the
++     * Gen3 policy written. Clearing bit31 yields LNKCAP=Gen3,
++     * LNKCAP2=0xE, VSEC_DEVICE=0x1801. Gen2 does not care about bit31.
++     */
++    if (targetGen >= 3U)
++        privMiscWant &= ~(1U << 31);
++
 +    if (xp3gPlm != 0xFFFFFFFFU)
 +    {
 +        NV_PRINTF(LEVEL_ERROR,
@@ -1595,6 +1605,8 @@ diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/
 +            CMP50_PCIE_PRIV_MISC_1_GEN2_EN) &&
 +        ((GPU_REG_RD32(pGpu, CMP50_PCIE_PRIV_MISC_1) &
 +          CMP50_PCIE_PRIV_MISC_1_GEN2_VAL) == 0U) &&
++        ((targetGen < 3U) ||
++         ((GPU_REG_RD32(pGpu, CMP50_PCIE_PRIV_MISC_1) & (1U << 31)) == 0U)) &&
 +        ((GPU_REG_RD32(pGpu, CMP50_PCIE_VSEC_HIERARCHY) &
 +          ((1U << 12) | 1U)) == 1U) &&
 +        ((GPU_REG_RD32(pGpu, CMP50_PCIE_CYA0) & cyaClearMask) == 0U) &&
@@ -1720,7 +1732,7 @@ diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/
  #include "published/turing/tu102/dev_gsp_addendum.h"
  #include "published/turing/tu102/dev_riscv_pri.h"
  #include "published/turing/tu102/dev_fbif_v4.h"
-@@ -306,6 +814,12 @@
+@@ -306,6 +826,12 @@
          memdescDestroy(pKernelGsp->pSignatureMemdesc);
          pKernelGsp->pSignatureMemdesc = NULL;
      }
@@ -1733,7 +1745,7 @@ diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/
  
      // Release sysmem heap memory
      if (pKernelGsp->pSysmemHeapDescriptor != NULL)
-@@ -496,6 +1010,86 @@
+@@ -496,6 +1022,86 @@
      return 0;
  }
  
@@ -1820,7 +1832,7 @@ diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/
  /*!
   * Boot GSP-RM.
   *
-@@ -528,6 +1122,408 @@
+@@ -528,6 +1134,408 @@
  {
      NV_STATUS status;
      KernelFalcon *pKernelFalcon = staticCast(pKernelGsp, KernelFalcon);
@@ -2229,7 +2241,7 @@ diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/
  
      // Execute Scrubber if needed
      if (((bootMode == KGSP_BOOT_MODE_SR_RESUME) || (bootMode == KGSP_BOOT_MODE_NORMAL)) &&
-@@ -550,27 +1546,96 @@
+@@ -550,27 +1558,96 @@
              NV_ASSERT_OK_OR_RETURN(kflcnReset_HAL(pGpu, pKernelFalcon));
  
              status = kgspExecuteFwsec_HAL(pGpu, pKernelGsp, pKernelGsp->pPreparedFwsecCmd);
@@ -2331,7 +2343,7 @@ diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/
      // Send init RPCs necessary for GSP-RM booting, before creating OBJGPU.
      // Skips for suspend/resume as GSP saves/restores context
      if (bootMode == KGSP_BOOT_MODE_NORMAL)
-@@ -615,6 +1680,23 @@
+@@ -615,6 +1692,23 @@
  
      NV_PRINTF(LEVEL_INFO, "GSP FW RM ready.\n");
  
@@ -2355,7 +2367,7 @@ diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/
      return NV_OK;
  }
  
-@@ -715,6 +1797,18 @@
+@@ -715,6 +1809,18 @@
  {
      const BINDATA_ARCHIVE *pBinArchive = kgspGetBinArchiveGspRmBoot_HAL(pKernelGsp);
  

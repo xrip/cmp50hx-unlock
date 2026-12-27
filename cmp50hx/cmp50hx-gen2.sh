@@ -61,7 +61,10 @@ tls = int(subprocess.run(['setpci', '-s', bdf, 'CAP_EXP+30.W'],
                          capture_output=True, text=True).stdout, 16) & 0xf
 if (cap & 0xf) >= gen:
     print(f"ALREADY tls={tls} cap={cap & 0xf}"); sys.exit(0)
-wr(R['MISC1'], (rd(R['MISC1']) | ((1 << 11) | (1 << 13))) & ~((1 << 12) | (1 << 14)))
+# Gen3 additionally clears PRIV_MISC_1 bit31 (TU102 Gen3 gate; with it set
+# the adoption clamps to Gen2 even with the fuse trio cleared).
+misc1_clear = ((1 << 12) | (1 << 14)) | ((1 << 31) if gen >= 3 else 0)
+wr(R['MISC1'], (rd(R['MISC1']) | ((1 << 11) | (1 << 13))) & ~misc1_clear)
 wr(R['VAL0'], 0); wr(R['OVR0'], 1)
 cya_clear = (1 << 2) | ((1 << 3) if gen >= 3 else 0)
 wr(R['CYA0'], rd(R['CYA0']) & ~cya_clear)

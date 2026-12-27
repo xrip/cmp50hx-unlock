@@ -635,6 +635,19 @@ func check() {
 	// --- D. Verdict and recommendations ---
 	verdict := ""
 	switch {
+	case st.Unlocked && st.Speed >= 3:
+		verdict = ">>> Unlock succeeded: Tensor full unlock + Gen3"
+		if st.Width >= 1 {
+			verdict += fmt.Sprintf(" x%d", st.Width)
+		} else {
+			verdict += " (link width not measured)"
+		}
+	case st.Unlocked && st.TLS >= 3:
+		if st.Speed == 1 {
+			verdict = ">>> Compute unlocked + Gen3 target configured (currently Gen1: idle power-saving downshift or not trained yet this session; comes back under load / after retrain)"
+		} else {
+			verdict = ">>> Compute unlocked + Gen3 target configured (current link speed not measured)"
+		}
 	case st.Unlocked && st.Speed >= 2:
 		verdict = ">>> Unlock succeeded: Tensor full unlock + Gen2"
 		if st.Width >= 1 {

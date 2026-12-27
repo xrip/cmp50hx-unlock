@@ -194,6 +194,7 @@ type guiState struct {
 
 	rbStrategy     [3]*walk.RadioButton
 	ckAutoHard     *walk.CheckBox
+	ckGen3         *walk.CheckBox
 	ckFb20g        *walk.CheckBox
 	neRetryCnt     *walk.NumberEdit
 	neRetryMin     *walk.NumberEdit
@@ -496,6 +497,7 @@ func (st *guiState) loadPolicyUI() {
 		rb.SetChecked(i == strat)
 	}
 	st.ckAutoHard.SetChecked(hxcore.ConfigInt("Gen2AutoHard", 1) != 0)
+	st.ckGen3.SetChecked(hxcore.PcieTargetGen() >= 3)
 	cnt, interval := hxcore.Gen2RetryPolicy()
 	st.neRetryCnt.SetValue(float64(cnt))
 	st.neRetryMin.SetValue(float64(interval))
@@ -522,7 +524,12 @@ func (st *guiState) savePolicy() {
 	hxcore.SetConfigInt("Gen2AutoHard", auto)
 	hxcore.SetConfigInt("Gen2RetryCount", cnt)
 	hxcore.SetConfigInt("Gen2RetryIntervalMin", interval)
-	fmt.Printf("[Policy] Saved: driver strategy=%d Gen2AutoHard=%d retries=%d / interval=%d min (active for logon task / -gen2)\n", strat, auto, cnt, interval)
+	targetGen := 2
+	if st.ckGen3.Checked() {
+		targetGen = 3
+	}
+	hxcore.SetConfigInt("PcieTargetGen", targetGen)
+	fmt.Printf("[Policy] Saved: driver strategy=%d Gen2AutoHard=%d retries=%d / interval=%d min targetGen=%d (active for logon task / -gen2)\n", strat, auto, cnt, interval, targetGen)
 	if strat == hxcore.DriverStrategyResident {
 		if ok, _, _ := hxcore.TaskInfo(gen2TaskName); !ok {
 			fmt.Println("[Hint] Resident guardian requires a logon auto-start task to host it: in ① tick [Gen2 logon auto-start] and click [Install selected components], or use ② [Run Gen2 and install auto-start] for a one-shot")
@@ -618,6 +625,7 @@ func runGUI() {
 						},
 					},
 					CheckBox{AssignTo: &st.ckAutoHard, Text: "Auto-run Stage2 fallback when Gen2 is not achieved (Link Disable + PnP recovery; turning it off avoids the few-second drop on the only display card after login)"},
+					CheckBox{AssignTo: &st.ckGen3, Text: "Target PCIe Gen3 (volatile fuse-shadow unlock; automatically falls back to Gen2 if the card/slot does not train at 8 GT/s). Uncheck = proven Gen2 only"},
 					Composite{
 						Layout: HBox{},
 						Children: []Widget{
