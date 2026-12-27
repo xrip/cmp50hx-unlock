@@ -26,8 +26,8 @@ func main() {
 	}
 	rs.SetManifest(am)
 	vi := version.Info{}
-	vi.SetFileVersion("3.1.0.0")
-	vi.SetProductVersion("3.1.0.0")
+	vi.SetFileVersion("3.2.0.0")
+	vi.SetProductVersion("3.2.0.0")
 	vi.Set(winres.LCIDDefault, "ProductName", "CMP 50HX Windows Unlock")
 	vi.Set(winres.LCIDDefault, "FileDescription", "50HX Installer/Manager")
 	vi.Set(winres.LCIDDefault, "LegalCopyright", "For personal hardware research and learning use only")
