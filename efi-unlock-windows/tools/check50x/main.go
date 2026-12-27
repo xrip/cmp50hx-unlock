@@ -508,14 +508,29 @@ func check() {
 	st := hxcore.ReadUnlockStateV2(6, 800)
 	bar := strings.Repeat("=", 46)
 	w("\n%s\n", bar)
+	// Effective generation: the negotiated speed wins, then the TLS
+	// target (idle downshift), then the configured policy target. The
+	// status/verdict wording must follow the generation actually
+	// achieved (a Gen3 link must not read "Gen2 achieved").
+	effGen := st.Speed
+	if st.TLS > effGen {
+		effGen = st.TLS
+	}
+	if effGen < 2 {
+		if pt := hxcore.PcieTargetGen(); pt > effGen {
+			effGen = pt
+		}
+	}
 	state := "Cannot measure live (driver not ready)"
 	switch {
+	case st.SS0OK && st.Unlocked && st.Speed >= 3:
+		state = "Compute unlocked + Gen3 achieved"
 	case st.SS0OK && st.Unlocked && st.Speed >= 2:
-		state = "Compute unlocked + Gen2 achieved"
+		state = fmt.Sprintf("Compute unlocked + Gen%d achieved", effGen)
 	case st.SS0OK && st.Unlocked && st.TLS >= 2:
-		state = "Compute unlocked + Gen2 target configured (current link not at Gen2)"
+		state = fmt.Sprintf("Compute unlocked + Gen%d target configured (current link not at Gen%d)", effGen, effGen)
 	case st.SS0OK && st.Unlocked:
-		state = "Compute unlocked, Gen2 not achieved"
+		state = fmt.Sprintf("Compute unlocked, Gen%d not achieved", effGen)
 	case st.SS0OK:
 		state = "Not unlocked (SS0 locked)"
 	}
@@ -601,7 +616,7 @@ func check() {
 	} else if svcState(svcWR) == "RUNNING" {
 		wrTxt = "⚠ Service present, but device cannot be opened"
 	}
-	w("Gen2 drivers: ThrottleStop %s   WinRing0 %s\n", tsTxt, wrTxt)
+	w("Unlock drivers (BYOVD): ThrottleStop %s   WinRing0 %s\n", tsTxt, wrTxt)
 	if selfM {
 		w("  ↑ This diagnostic temporarily loaded them to take the reading and will unload on exit — does NOT mean installed\n")
 	} else if st.TSOK || st.WinRingOK {
@@ -612,7 +627,7 @@ func check() {
 	}
 	w("\n")
 	taskOK, taskStatus, taskResult := hxcore.TaskInfo(gen2TaskName)
-	w("Gen2 task: %s\n",
+	w("PCIe logon task (target Gen%d): %s\n", effGen,
 		map[bool]string{true: "Registered (" + taskStatus + ", last result: " + taskResult + ")",
 			false: "Not registered (fix: right-click and run 50HXInstaller.exe -task as administrator)"}[taskOK])
 	// gen2_status.txt is the "historical snapshot" written by the last
@@ -622,7 +637,7 @@ func check() {
 	// "✅ Gen2" after uninstall.
 	if !st.SS0OK || st.Speed < 2 {
 		if gs := hxcore.ReadGen2Status(); gs != "" {
-			w("  Note: a historical record from the last Gen2 task is present (not a live reading):\n%s\n", indentLines(gs))
+			w("  Note: a historical record from the last PCIe unlock task is present (not a live reading):\n%s\n", indentLines(gs))
 			if !drvOK {
 				w("       ↑ Driver is currently not running — this is historical residue, not the current state\n")
 			}
@@ -662,7 +677,7 @@ func check() {
 			verdict = ">>> Compute unlocked + Gen2 target configured (current link speed not measured)"
 		}
 	case st.Unlocked:
-		verdict = ">>> Compute unlocked; Gen2 not achieved — the logon task already runs on every login (including automatic Stage2); if it still fails, try the [Run Gen2 now] button in GUI area ② (see README §5.2)"
+		verdict = fmt.Sprintf(">>> Compute unlocked; Gen%d not achieved — the logon task already runs on every login (including automatic Stage2); if it still fails, try the [Run Gen2 now] button in GUI area ② (see README §5.2)", effGen)
 	case st.SS0OK:
 		verdict = ">>> Not unlocked this boot (SS0 locked)"
 		default:
@@ -671,7 +686,7 @@ func check() {
 					verdict = ">>> Driver not loaded: this tool needs administrator rights to load the kernel driver for live measurement. Please right-click this program -> Run as administrator"
 				} else if gpuOK && gsOn {
 					if ever, ev := drvLogEvidence(); ever {
-						verdict = ">>> Driver is currently not running, but logs show Gen2 was previously achieved (" + ev + "). The unlock is already in effect; right-click and run as administrator to read the live state"
+						verdict = ">>> Driver is currently not running, but logs show the PCIe unlock was previously achieved (" + ev + "). The unlock is already in effect; right-click and run as administrator to read the live state"
 					} else {
 						verdict = ">>> Driver unavailable — please run from the 50HXUnlock release directory (contains gen2\\drivers), or first re-run 50HXInstaller.exe as administrator to install the driver"
 					}
@@ -725,7 +740,7 @@ func check() {
 		tips = append(tips, "· Gen2 target speed (TLS) is still Gen1: the unlock write did not take effect — if the log shows the four PL0 registers all OK but the read-back LNKCTL2 is still Gen1,\n  it is most often the driver holding the link policy and rewriting within milliseconds; the logon task (if registered) auto-tries on login and runs a Stage2 fallback; if it still fails, first click [Run Gen2 now] in GUI ② (default auto-includes Stage2 fallback) to retry — only use the command-line `50HXInstaller.exe -gen2 -hard` when you have disabled auto-fallback in ② or want to force it. Confirmed NOT to be firmware write-protection, **do NOT flash VBIOS** — if it still fails send the diagnostic and installer.log to the author (see README §5.2)")
 	}
 	if st.SS0OK && st.Unlocked && st.Speed < 2 && st.TLS >= 2 {
-		tips = append(tips, "· Gen2 target is configured (TLS=Gen2) but the current link is Gen1: usually idle power-saving downshift (normal, load brings it back); if it stays Gen1 under sustained load: directly click [Run Gen2 now] in GUI ② to retrain (Gen2AutoHard is on by default, so Stage2 fallback is used automatically); only when ② has auto-fallback off or you want to force it, use the command-line `50HXInstaller.exe -gen2 -hard` (instant link drop, see README §3.3)")
+		tips = append(tips, fmt.Sprintf("· Gen%d target is configured (TLS=Gen%d) but the current link is Gen1: usually idle power-saving downshift (normal, load brings it back); if it stays Gen1 under sustained load: directly click [Run Gen2 now] in GUI ② to retrain (Gen2AutoHard is on by default, so Stage2 fallback is used automatically); only when ② has auto-fallback off or you want to force it, use the command-line `50HXInstaller.exe -gen2 -hard` (instant link drop, see README §3.3)", effGen, st.TLS))
 	}
 	if !taskOK && st.SS0OK && st.Unlocked && (st.Speed >= 2 || st.TLS >= 2) {
 		tips = append(tips, "· Note: the current Gen2 status comes from a live read of the GPU's TLS register; if no unlock procedure has run yet this boot (the auto-start task is not registered), the value is most likely residue from the previous run — a full shutdown / power-on or GPU reset will lock it again. Please use [Run Gen2 and install auto-start] in GUI ② for a one-shot (this-session unlock + register boot-time auto-start)")
@@ -735,10 +750,10 @@ func check() {
 	}
 	if !drvOK {
 		if drvFail != "" {
-			tips = append(tips, "· Gen2 driver could not be loaded: "+classifyLoadErr(drvFail))
+			tips = append(tips, "· Unlock (BYOVD) driver could not be loaded: "+classifyLoadErr(drvFail))
 		}
 		if ever, ev := drvLogEvidence(); ever {
-			tips = append(tips, "· Driver is currently not running, but logs show Gen2 was previously achieved ("+ev+") — the unlock is already in effect; right-click and run as administrator to read the live state")
+			tips = append(tips, "· Driver is currently not running, but logs show the PCIe unlock was previously achieved ("+ev+") — the unlock is already in effect; right-click and run as administrator to read the live state")
 		} else {
 			tips = append(tips, "· Driver has never been successfully deployed (no success record in installer.log / gen2_status): double-click 50HXInstaller.exe -> in ① click [One-click full install] to finish deployment and auto-start registration")
 		}
