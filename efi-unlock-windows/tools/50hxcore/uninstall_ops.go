@@ -182,6 +182,11 @@ func UninstallProgramData() {
 		base = `C:\ProgramData`
 	}
 	dir := base + "\\50HXUnlock"
+	// Stop the idle-power daemon the installer launches after Gen3
+	// training (nvidia-pstated) before removing its binary.
+	RunOut("taskkill.exe", "/IM", "nvidia-pstated.exe", "/F")
+	_ = os.Remove(dir + "\\nvidia-pstated.exe")
+	_ = os.Remove(dir + "\\pstated.log")
 	_ = os.Remove(dir + "\\gen2_status.txt")
 	_ = os.RemoveAll(dir + "\\drivers")
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {

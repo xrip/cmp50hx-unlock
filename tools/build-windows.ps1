@@ -71,6 +71,15 @@ try {
             Write-Host ">> synced embed $drv sha256: $drvHash" -ForegroundColor Cyan
         }
 
+        # Idle-power daemon (started by the installer after Gen3 training)
+        $pstatedSrc = Join-Path $Source 'efi-unlock-windows/pstated/nvidia-pstated.exe'
+        if (-not (Test-Path $pstatedSrc)) {
+            throw "missing efi-unlock-windows/pstated/nvidia-pstated.exe (idle daemon)"
+        }
+        Copy-Item -Force $pstatedSrc (Join-Path $embedDir 'nvidia-pstated.exe')
+        $pstatedHash = (Get-FileHash $pstatedSrc -Algorithm SHA256).Hash
+        Write-Host ">> synced embed nvidia-pstated.exe sha256: $pstatedHash" -ForegroundColor Cyan
+
         # 1. winres_gen (one-shot, generates rsrc_windows_amd64.syso)
         $winresSrc = Join-Path $Source 'tools/winres_gen'
         $winresOut = Join-Path $Stage 'winres_gen.exe'

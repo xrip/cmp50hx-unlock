@@ -1213,6 +1213,60 @@ func setupGen2Task() error {
 	return fmt.Errorf("Gen2 scheduled task creation failed (after retries): %s\n      Manual workaround: run '50HXInstaller.exe -task' as administrator", lastErr)
 }
 
+// ensurePstated starts the embedded idle-power daemon (nvidia-pstated)
+// if it is not already running: extracts it to
+// %ProgramData%\50HXUnlock\nvidia-pstated.exe and launches it detached
+// with default arguments (the same defaults the previous per-user
+// autostart entry used). Called after every successful PCIe training
+// run — including the logon task's already-configured early exit — so
+// the card idles at P8 without a separate autostart registration.
+func ensurePstated(restart bool) {
+	if out, _ := hxcore.RunOut("tasklist.exe", "/FI", "IMAGENAME eq nvidia-pstated.exe", "/NH"); strings.Contains(strings.ToLower(out), "nvidia-pstated.exe") {
+		if !restart {
+			fmt.Println("[pstated] idle-power daemon already running")
+			return
+		}
+		// Post-training restart: the instance started before training
+		// rides through retrain pulses / SET_PCIE_SPEED link drops and
+		// can die from the resulting NVML errors just after the
+		// already-running check (verified on hardware 2026-12-27).
+		// Replace it with a fresh instance on the now-stable link.
+		fmt.Println("[pstated] restarting idle-power daemon after training")
+		hxcore.RunOut("taskkill.exe", "/IM", "nvidia-pstated.exe", "/F")
+		time.Sleep(500 * time.Millisecond)
+	}
+	data, err := embedded.ReadFile("embed/nvidia-pstated.exe")
+	if err != nil {
+		fmt.Println("[pstated] embedded daemon missing, skipped:", err)
+		return
+	}
+	dst := filepath.Join(os.Getenv("ProgramData"), "50HXUnlock", "nvidia-pstated.exe")
+	if cur, rerr := os.ReadFile(dst); rerr != nil || len(cur) != len(data) {
+		_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+		if werr := os.WriteFile(dst, data, 0o644); werr != nil {
+			fmt.Println("[pstated] extract failed:", werr)
+			return
+		}
+	}
+	cmd := exec.Command(dst)
+	// The daemon prints per-iteration state codes to stdout; launched
+	// detached from the (windowless) installer they would be lost, so
+	// redirect both streams to a log file the user can inspect.
+	logPath := filepath.Join(filepath.Dir(dst), "pstated.log")
+	if lf, lerr := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); lerr == nil {
+		cmd.Stdout = lf
+		cmd.Stderr = lf
+		defer lf.Close()
+	} else {
+		fmt.Println("[pstated] log open failed, daemon output discarded:", lerr)
+	}
+	if serr := cmd.Start(); serr != nil {
+		fmt.Println("[pstated] start failed:", serr)
+		return
+	}
+	fmt.Printf("[pstated] idle-power daemon started (%s, pid %d, log %s)\n", dst, cmd.Process.Pid, logPath)
+}
+
 // ===================== Gen2 unlock (native, no python) =====================
 
 func gen2Main() {
@@ -1242,6 +1296,10 @@ func gen2Main() {
 	if hxcore.PcieTargetGen() >= 3 {
 		hxcore.EnsurePcieGen3Registry()
 	}
+	// Idle-power daemon first, before any training: it must always be
+	// running (it also keeps the card in P8 at idle, which the RM
+	// SET_PCIE_SPEED training below relies on). Idempotent.
+	ensurePstated(false)
 	defer cleanupByovd() // registered first -> runs last (after handle Close); also runs on failure
 
 	// The driver files may have been deleted by the previous remove-when-done; re-extract from embed each time
@@ -1337,6 +1395,7 @@ func gen2Main() {
 		if capGen >= targetGen && (tlsNow >= targetGen || cur >= targetGen) &&
 			(targetGen <= 2 || cur >= targetGen) {
 			fmt.Printf("[Gen2] Already configured for Gen%d, no action required.\n", targetGen)
+			ensurePstated(false)
 			hxcore.WriteGen2Status(fmt.Sprintf("OK Gen%d configured, no action required: current link is Gen%d\nrun identity: %s\n50HX location: %02x:%02x.%x\n",
 				targetGen, cur, map[bool]string{true: "administrator/SYSTEM", false: "normal user (limited)"}[isAdmin()],
 				gpuBus, (gpuBDF>>3)&0x1F, gpuBDF&7))
@@ -1606,6 +1665,7 @@ func gen2Main() {
 	// v3.0.1: resident-guardian mode does not preclude the one-shot retry task - the guardian process retries every minute.
 	if unlocked {
 		deleteGen2Retry()
+		ensurePstated(true)
 	} else if hxcore.DriverStrategy() != hxcore.DriverStrategyResident {
 		scheduleGen2Retry(retryDepth())
 	}
@@ -2017,6 +2077,7 @@ func gen2VerdictHard(gpuBDF uint32, cur uint32, gen uint32, success bool) {
 	// v2.6.0: same retry policy as Stage1 verdict - on success clear the retry task; on failure reschedule within the budget
 	if success {
 		deleteGen2Retry()
+		ensurePstated(true)
 	} else {
 		scheduleGen2Retry(retryDepth())
 	}
