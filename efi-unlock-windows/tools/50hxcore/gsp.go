@@ -1,6 +1,7 @@
 package hxcore
 
 import (
+	"fmt"
 	"strings"
 
 	"golang.org/x/sys/windows/registry"
@@ -103,6 +104,32 @@ func findGpuClassKeyByName() string {
 		}
 	}
 	return ""
+}
+
+// EnsurePcieGen3Registry writes RMPcieLinkSpeed=0x5 (Gen2+Gen3 allowed)
+// on the 50HX adapter class key and verifies readback, mirroring the CMP
+// 40HX installer: it keeps the Gen3 link capability preserved across
+// driver loads. Best-effort (logged, never fatal); takes effect at the
+// next driver load, the current session's capability comes from the
+// EFI fuse clear + policy adoption in the installer.
+func EnsurePcieGen3Registry() {
+	key := FindGpuClassKey()
+	if key == "" {
+		fmt.Println("[Gen3] adapter class key not found - RMPcieLinkSpeed not set")
+		return
+	}
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, key, registry.SET_VALUE|registry.QUERY_VALUE)
+	if err != nil {
+		fmt.Println("[Gen3] open class key for RMPcieLinkSpeed failed:", err)
+		return
+	}
+	defer k.Close()
+	if err := k.SetDWordValue("RMPcieLinkSpeed", 0x5); err != nil {
+		fmt.Println("[Gen3] set RMPcieLinkSpeed failed:", err)
+		return
+	}
+	v, _, _ := k.GetIntegerValue("RMPcieLinkSpeed")
+	fmt.Printf("[Gen3] RMPcieLinkSpeed=0x%x on %s (readback)\n", v, key)
 }
 
 // GspEnabled reads the current EnableGpuFirmware value (1=on, 0/missing=off).

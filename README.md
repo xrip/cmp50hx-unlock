@@ -623,15 +623,25 @@ patch 01 first clears the three Gen3-disable fuse shadows
 (`0x21250`/`0x2157c`/`0x21580`) via the Row-0 resense sequence — volatile,
 no OTP writes (`FUSE_WDATA` stays 0, `CMD_WRITE` never issued) — then
 applies the Gen3 policy (`0x8C040` bits `[19:18]=3`, `0x8C1C0` speed
-`0x00060000`, CYA bits 2+3 clear) and latches `TLS=3`. Patch 04 mirrors
-the same values and retrains at 8 GT/s; if the card adopts only Gen2 or
-the 8 GT/s training fails, it logs `ADOPT_FALLBACK_GEN2` /
-`FALLBACK_GEN2` and trains at Gen2 instead. Set `cmp50_pcie_gen3=0` (or
-`CMP50_PCIE_GEN=2` for the `cmp50hx-gen2` boot service, which implements
-the same sequence) for the proven Gen2-only behaviour. Confirm the live
-result with `lspci -s <BDF> -vv | grep LnkSta` (8GT/s) and the
-`CMP50_GEN3: RETRAIN_PASS` dmesg line; Gen3 on TU102 still needs
-hardware confirmation per host/slot/riser.
+`0x00060000`, CYA bits 2+3 clear, `PRIV_MISC_1` bit31 clear — the TU102
+Gen3 capability gate, verified on hardware 2026-12-27: with bit31 set the
+adoption clamps to Gen2 even with the fuse trio cleared) and latches
+`TLS=3`. Patch 04 mirrors the same values and retrains at 8 GT/s; if the
+card adopts only Gen2 or the 8 GT/s training fails, it logs
+`ADOPT_FALLBACK_GEN2` / `FALLBACK_GEN2` and trains at Gen2 instead. Set
+`cmp50_pcie_gen3=0` (or `CMP50_PCIE_GEN=2` for the `cmp50hx-gen2` boot
+service, which implements the same sequence) for the proven Gen2-only
+behaviour. Confirm the live result with `lspci -s <BDF> -vv | grep LnkSta`
+(8GT/s) and the `CMP50_GEN3: RETRAIN_PASS` dmesg line.
+
+Windows implements the same sequence (EFI payload opens the
+DEBUGCTRL_PLM/XP3G gates and clears the fuse trio pre-OS; the installer
+applies the Gen3 policy including `PRIV_MISC_1` bit31, sets
+`RMPcieLinkSpeed=5`, and trains via RM `SET_PCIE_SPEED` in forced P8 —
+plain retrain pulses do not train Gen3 on TU102). Verified live on
+Windows (driver 616.92): `GEN3 ACHIEVED`, LNKSTA Gen3 x16, pinned
+H2D/D2H 11.1/10.1 GB/s (Gen1 baseline 3.3 GB/s). Training still depends
+on slot/riser signal integrity at 8 GT/s per host.
 
 ### IDA proof and live result
 

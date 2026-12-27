@@ -54,7 +54,12 @@ embed() {
   fi
   echo "  embedded $f -> ${tgt}"
 }
-embed v67_payload.bin         v67_payload_bin
+# Gen3 gates payload: insert DEBUGCTRL_PLM + XP3G_PLM0 writer blocks into
+# the V67 chain (see patch_v67_gen3_gates.py). The generated file is a
+# build artifact in blobs/ (gitignored via .gitignore there if present;
+# never commit it over the stock v67_payload.bin).
+python3 patch_v67_gen3_gates.py blobs/v67_payload.bin blobs/v67_payload_gen3.bin
+embed v67_payload_gen3.bin    v67_payload_bin
 embed booter_ucode_dbg.bin    booter_ucode_dbg
 embed booter_ucode_prod.bin   booter_ucode_prod
 embed gsp_rm_boot_dbg.bin     gsp_rm_boot_dbg
@@ -81,5 +86,5 @@ fi
 echo "=== 4. convert ==="
 objcopy -j .text -j .sdata -j .data -j .rodata -j .dynamic -j .dynsym \
     -j .reloc -j .rel -j .rela -j .rel.* -j .rela.* \
-    --target=efi-app-x86_64 "$OUT" "$EFIOUT" 2>&1 | tail -4
+    -O efi-app-x86_64 "$OUT" "$EFIOUT" 2>&1 | tail -4
 ls -la "$EFIOUT" && sha256sum "$EFIOUT" && echo BUILD_OK
