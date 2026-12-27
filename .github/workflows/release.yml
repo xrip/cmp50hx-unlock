@@ -250,7 +250,21 @@ jobs:
 
             Both ship the same UEFI compute unlock (FP32 31.7x / DP4A 28.4x
             over the locked stock driver, zero Xid; A/B matrix:
-            efi-unlock/runs/20260910-ab-stock-vs-efi.md). Requires UEFI boot
+            efi-unlock/runs/20260910-ab-stock-vs-efi.md).
+
+            **New in v1.2.0 — PCIe Gen3 unlock (TU102):** the EFI opens the
+            PCIe privilege gates and clears the three Gen3-disable fuse
+            shadows pre-OS (volatile, no OTP writes); the installer applies
+            the Gen3 policy (incl. the PRIV_MISC_1 bit31 gate) and trains
+            8 GT/s via RM SET_PCIE_SPEED in forced P8, falling back to Gen2
+            where 8 GT/s does not train. Verified on hardware: Gen3 x16,
+            pinned copies ~11 GB/s (Gen1 baseline ~3.3 GB/s). Windows:
+            `50HXInstaller.exe -gen3` (or register the logon task with
+            `-task` for automatic training at every logon; `-gen2only`
+            restores Gen2-only). Linux: patched module defaults to Gen3
+            with Gen2 fallback (`cmp50_pcie_gen3=0` for Gen2-only).
+
+            Requires UEFI boot
             with Above 4G Decoding on. Secure Boot can stay on: sign the EFI
             with your key and enroll its signer in firmware `db`; see the
             Secure Boot section in the included README. Linux kernel module
