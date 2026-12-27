@@ -1,8 +1,7 @@
 diff --git a/src/nvidia/generated/g_kernel_gsp_nvoc.h b/src/nvidia/generated/g_kernel_gsp_nvoc.h
-index 86af3dd..ff779b9 100644
 --- a/src/nvidia/generated/g_kernel_gsp_nvoc.h
 +++ b/src/nvidia/generated/g_kernel_gsp_nvoc.h
-@@ -544,6 +544,8 @@ struct KernelGsp {
+@@ -544,6 +544,8 @@
      RM_RISCV_UCODE_DESC *pGspRmBootUcodeDesc;
      MEMORY_DESCRIPTOR *pGspUCodeRadix3Descriptor;
      MEMORY_DESCRIPTOR *pSignatureMemdesc;
@@ -12,10 +11,9 @@ index 86af3dd..ff779b9 100644
      NvU32 regTableSize;
      PACKED_REGISTRY_TABLE *pRegTable;
 diff --git a/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c b/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
-index 4da1151..92d2f8e 100644
 --- a/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
 +++ b/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
-@@ -102,6 +102,18 @@
+@@ -102,6 +102,19 @@
  
  #include "crashcat/crashcat_report.h"
  
@@ -24,6 +22,7 @@ index 4da1151..92d2f8e 100644
 +#define CMP50_PC_CANARY_SIGNATURE_SIZE      0x0000FA00ULL
 +#define CMP50_PC_CANARY_UNIFORM_DWORD       0x00000CBDU
 +#define CMP50_PCIE_XP3G_PLM                 0x0008E1B0U
++#define CMP50_PCIE_DEBUGCTRL_PLM            0x000210E0U
 +#define CMP50_PCIE_XP3G_OVERRIDE0           0x0008E110U
 +#define CMP50_PCIE_XP3G_OVERRIDE3           0x0008E11CU
 +#define CMP50_PCIE_XP3G_VALUE3              0x0008E12CU
@@ -34,7 +33,7 @@ index 4da1151..92d2f8e 100644
  
  struct MIG_CI_UPDATE_CALLBACK_PARAMS
  {
-@@ -4453,8 +4465,35 @@ _kgspPrepareScrubberImageIfNeeded(OBJGPU *pGpu, KernelGsp *pKernelGsp)
+@@ -4453,8 +4466,35 @@
  
      // WAR for Bug 5016200 - Always run scrubber from kernel RM for ADA config
      if ((neededSize > prescrubbedSize) || kgspIsScrubberImageSupported(pGpu, pKernelGsp))
@@ -72,7 +71,7 @@ index 4da1151..92d2f8e 100644
  
      return NV_OK;
  }
-@@ -4805,9 +4844,19 @@ _kgspBootGspRm(OBJGPU *pGpu, KernelGsp *pKernelGsp, GSP_FIRMWARE *pGspFw, GPU_MA
+@@ -4805,9 +4845,19 @@
      if (kgspIsWpr2Up_HAL(pGpu, pKernelGsp) &&
          (!pGpu->getProperty(pGpu, PDB_PROP_GPU_PREINITIALIZED_WPR_REGION)))
      {
@@ -95,7 +94,7 @@ index 4da1151..92d2f8e 100644
      }
  
      // Populate WPR meta structure (requires knowing FB size on dGPU, which depends on GFW_BOOT)
-@@ -5566,8 +5615,8 @@ kgspPrepareBootBinaryImage_IMPL
+@@ -5566,8 +5616,8 @@
  )
  {
      NV_STATUS status;
@@ -106,7 +105,7 @@ index 4da1151..92d2f8e 100644
      NvU32 bufSize;
      NvU32 bufSizeAligned;
      RM_RISCV_UCODE_DESC *pDesc = NULL;
-@@ -5580,6 +5629,18 @@ kgspPrepareBootBinaryImage_IMPL
+@@ -5580,6 +5630,18 @@
  
      // get the bindata storage for the image/descriptor
      kgspGetGspRmBootUcodeStorage_HAL(pGpu, pKernelGsp, &pBinStorageImage, &pBinStorageDesc);
@@ -125,7 +124,7 @@ index 4da1151..92d2f8e 100644
  
      // copy the image to sysmem
      bufSize = bindataGetBufferSize(pBinStorageImage);
-@@ -5662,6 +5723,20 @@ _kgspFreeBootBinaryImage
+@@ -5662,6 +5724,20 @@
      pKernelGsp->gspRmBootUcodeSize   = 0;
  }
  
@@ -146,7 +145,7 @@ index 4da1151..92d2f8e 100644
  static NV_STATUS
  _kgspCreateSignatureMemdesc
  (
-@@ -5672,6 +5747,13 @@ _kgspCreateSignatureMemdesc
+@@ -5672,6 +5748,13 @@
  {
      NV_STATUS status = NV_OK;
      NvU8 *pSignatureVa = NULL;
@@ -160,7 +159,7 @@ index 4da1151..92d2f8e 100644
      NvU64 flags = MEMDESC_FLAGS_NONE;
  
      if (confComputeForceUnprotAlloc(pGpu))
-@@ -5682,7 +5764,7 @@ _kgspCreateSignatureMemdesc
+@@ -5682,7 +5765,7 @@
      // NOTE: align to 256 because that's the alignment needed for Booter DMA
      NV_CHECK_OK_OR_RETURN(LEVEL_ERROR,
          memdescCreate(&pKernelGsp->pSignatureMemdesc, pGpu,
@@ -169,7 +168,7 @@ index 4da1151..92d2f8e 100644
              NV_TRUE, ADDR_SYSMEM, NV_MEMORY_CACHED, flags));
  
      memdescTagAlloc(status,
-@@ -5694,15 +5776,370 @@ _kgspCreateSignatureMemdesc
+@@ -5694,15 +5777,382 @@
          (pSignatureVa != NULL) ? NV_OK : NV_ERR_INSUFFICIENT_RESOURCES,
          fail_alloc);
  
@@ -333,109 +332,121 @@ index 4da1151..92d2f8e 100644
 +        _kgspCmp50PutU32(pSignatureVa, 0xBB80, 0x00000CBDU); /* guard */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBB84, 0x000010AAU); /* FECS postlock writer */
 +
-+        _kgspCmp50PutU32(pSignatureVa, 0xBB88, 0x00000CBDU); /* XP3G PLM0 value -> r10 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBB88, 0x00000CBDU); /* DEBUGCTRL_PLM value -> r10 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBB8C, 0x00000000U); /* pop r3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBB90, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBB94, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBB98, CMP50_PCIE_XP3G_PLM); /* XP3G PLM0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBB98, CMP50_PCIE_DEBUGCTRL_PLM); /* DEBUGCTRL_PLM */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBB9C, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBA0, 0x00001F89U); /* form XP3G PLM0 args */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBA0, 0x00001F89U); /* form DEBUGCTRL_PLM args */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBA4, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBA8, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBAC, cmp50PcieXp3gOverride0); /* next: XP3G OVR0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBAC, 0xFFFFFFFFU); /* next: XP3G PLM0 value */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBB0, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBB4, 0x000010AAU); /* XP3G PLM0 writer */
-+
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBB8, 0x00000CBDU); /* XP3G OVR0 value -> r10 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBB4, 0x000010AAU); /* DEBUGCTRL_PLM writer */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBB8, 0x00000CBDU); /* XP3G PLM0 value -> r10 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBBC, 0x00000000U); /* pop r3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBC0, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBC4, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBC8, CMP50_PCIE_XP3G_OVERRIDE0); /* XP3G OVR0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBC8, CMP50_PCIE_XP3G_PLM); /* XP3G PLM0 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBCC, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBD0, 0x00001F89U); /* form XP3G OVR0 args */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBD0, 0x00001F89U); /* form XP3G PLM0 args */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBD4, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBD8, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBDC, 0x00200000U); /* next: XP3G VAL3 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBDC, cmp50PcieXp3gOverride0); /* next: XP3G OVR0 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBE0, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBE4, 0x000010AAU); /* XP3G OVR0 writer */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBE4, 0x000010AAU); /* XP3G PLM0 writer */
 +
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBE8, 0x00000CBDU); /* XP3G VAL3 value -> r10 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBE8, 0x00000CBDU); /* XP3G OVR0 value -> r10 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBEC, 0x00000000U); /* pop r3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBF0, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBF4, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBBF8, CMP50_PCIE_XP3G_VALUE3); /* XP3G VAL3 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBBF8, CMP50_PCIE_XP3G_OVERRIDE0); /* XP3G OVR0 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBFC, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC00, 0x00001F89U); /* form XP3G VAL3 args */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC00, 0x00001F89U); /* form XP3G OVR0 args */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC04, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC08, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC0C, 0x00000004U); /* next: XP3G OVR3 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC0C, 0x00200000U); /* next: XP3G VAL3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC10, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC14, 0x000010AAU); /* XP3G VAL3 writer */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC14, 0x000010AAU); /* XP3G OVR0 writer */
 +
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC18, 0x00000CBDU); /* XP3G OVR3 value -> r10 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC18, 0x00000CBDU); /* XP3G VAL3 value -> r10 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC1C, 0x00000000U); /* pop r3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC20, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC24, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC28, CMP50_PCIE_XP3G_OVERRIDE3); /* XP3G OVR3 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC28, CMP50_PCIE_XP3G_VALUE3); /* XP3G VAL3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC2C, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC30, 0x00001F89U); /* form XP3G OVR3 args */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC30, 0x00001F89U); /* form XP3G VAL3 args */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC34, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC38, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC3C, 0x00000000U); /* next: disable WPR2 via HI=0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC3C, 0x00000004U); /* next: XP3G OVR3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC40, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC44, 0x000010AAU); /* XP3G OVR3 writer */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC44, 0x000010AAU); /* XP3G VAL3 writer */
 +
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC48, 0x00000CBDU); /* WPR2 HI value -> r10 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC48, 0x00000CBDU); /* XP3G OVR3 value -> r10 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC4C, 0x00000000U); /* pop r3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC50, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC54, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC58, 0x001FA828U); /* WPR2 HI */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC58, CMP50_PCIE_XP3G_OVERRIDE3); /* XP3G OVR3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC5C, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC60, 0x00001F89U); /* form WPR2 HI args */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC60, 0x00001F89U); /* form XP3G OVR3 args */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC64, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC68, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC6C, 0x000000FFU); /* next: open RESET_PLM */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC6C, 0x00000000U); /* next: disable WPR2 via HI=0 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC70, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC74, 0x000010AAU); /* WPR2 HI writer */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC74, 0x000010AAU); /* XP3G OVR3 writer */
 +
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC78, 0x00000CBDU); /* RESET_PLM value -> r10 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC78, 0x00000CBDU); /* WPR2 HI value -> r10 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC7C, 0x00000000U); /* pop r3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC80, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC84, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC88, 0x008403C4U); /* SEC2 RESET_PLM */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC88, 0x001FA828U); /* WPR2 HI */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC8C, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC90, 0x00001F89U); /* form RESET_PLM args */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC90, 0x00001F89U); /* form WPR2 HI args */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC94, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBC98, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBC9C, 0x1FFFFE00U); /* next: WPR2 LO */
++        _kgspCmp50PutU32(pSignatureVa, 0xBC9C, 0x000000FFU); /* next: open RESET_PLM */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCA0, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCA4, 0x000010AAU); /* RESET_PLM writer */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCA4, 0x000010AAU); /* WPR2 HI writer */
 +
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCA8, 0x00000CBDU); /* WPR2 LO value -> r10 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCA8, 0x00000CBDU); /* RESET_PLM value -> r10 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCAC, 0x00000000U); /* pop r3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCB0, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCB4, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCB8, 0x001FA824U); /* WPR2 LO */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCB8, 0x008403C4U); /* SEC2 RESET_PLM */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCBC, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCC0, 0x00001F89U); /* form WPR2 LO args */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCC0, 0x00001F89U); /* form RESET_PLM args */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCC4, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCC8, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCCC, 0x000000FFU); /* next: host-reset window */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCCC, 0x1FFFFE00U); /* next: WPR2 LO */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCD0, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCD4, 0x000010AAU); /* WPR2 LO writer */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCD4, 0x000010AAU); /* RESET_PLM writer */
 +
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCD8, 0x00000CBDU); /* RESET_PLM value -> r10 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCD8, 0x00000CBDU); /* WPR2 LO value -> r10 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCDC, 0x00000000U); /* pop r3 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCE0, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCE4, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCE8, 0x008403C4U); /* SEC2 RESET_PLM */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCE8, 0x001FA824U); /* WPR2 LO */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCEC, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCF0, 0x00001F89U); /* form RESET_PLM args */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCF0, 0x00001F89U); /* form WPR2 LO args */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCF4, 0x00000000U); /* pop r2 */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBCF8, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBCFC, 0x00000000U); /* pop r0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBCFC, 0x000000FFU); /* next: host-reset window */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBD00, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD04, 0x000010AAU); /* RESET_PLM writer */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD04, 0x000010AAU); /* WPR2 LO writer */
++
++        _kgspCmp50PutU32(pSignatureVa, 0xBD08, 0x00000CBDU); /* RESET_PLM value -> r10 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD0C, 0x00000000U); /* pop r3 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD10, 0x00000000U); /* pop r2 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD14, 0x00000000U); /* pop r1 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD18, 0x008403C4U); /* SEC2 RESET_PLM */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD1C, 0x00000CBDU); /* guard */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD20, 0x00001F89U); /* form RESET_PLM args */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD24, 0x00000000U); /* pop r2 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD28, 0x00000000U); /* pop r1 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD2C, 0x00000000U); /* pop r0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD30, 0x00000CBDU); /* guard */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD34, 0x000010AAU); /* RESET_PLM writer */
 +
 +        /*
 +         * The exploit exits booterInit() through the ROP tail, bypassing the
@@ -447,34 +458,34 @@ index 4da1151..92d2f8e 100644
 +         * group-0 mutex-3 owner is at secure-bus address 0x8e18 and the
 +         * observed owner token is 0xc2.
 +         */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD08, 0x000005FFU); /* pop r0-r6 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD0C, 0x00000000U); /* r6 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD10, 0x00000000U); /* r5 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD14, 0x00000000U); /* r4 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD18, 0x00008E18U); /* r3 / owner address */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD1C, 0x000000C2U); /* r2 / owner token */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD20, 0x00000000U); /* r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD24, 0x00000000U); /* r0 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD28, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD2C, 0x00000D27U); /* owner/token release tail */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD30, 0x00000000U); /* pop r5 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD34, 0x00000000U); /* pop r4 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD38, 0x00000000U); /* pop r3 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD3C, 0x00000000U); /* pop r2 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD40, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD44, 0x00000000U); /* pop r0 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD48, 0x00000000U); /* add8 padding */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD4C, 0x00000CBDU); /* guard */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD38, 0x000005FFU); /* pop r0-r6 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD3C, 0x00000000U); /* r6 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD40, 0x00000000U); /* r5 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD44, 0x00000000U); /* r4 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD48, 0x00008E18U); /* r3 / owner address */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD4C, 0x000000C2U); /* r2 / owner token */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD50, 0x00000000U); /* r1 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD54, 0x00000000U); /* r0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD58, 0x00000CBDU); /* guard */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD5C, 0x00000D27U); /* owner/token release tail */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD60, 0x00000000U); /* pop r5 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD64, 0x00000000U); /* pop r4 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD68, 0x00000000U); /* pop r3 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD6C, 0x00000000U); /* pop r2 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD70, 0x00000000U); /* pop r1 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD74, 0x00000000U); /* pop r0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD78, 0x00000000U); /* add8 padding */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD7C, 0x00000CBDU); /* guard */
 +
 +        /* Clear the startup sentinel and enter NVIDIA's native cleanup. */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD50, 0x00000CBDU); /* r0->r10=0 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD54, 0x00000000U); /* pop r3 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD58, 0x00000000U); /* pop r2 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD5C, 0x00000000U); /* pop r1 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD60, 0x00000000U); /* pop r0 */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD64, 0x00000CBDU); /* guard */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD68, 0x00001CDDU); /* native CSB MAILBOX0 writer */
-+        _kgspCmp50PutU32(pSignatureVa, 0xBD6C, 0x00007C43U); /* native cleanup-and-halt */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD80, 0x00000CBDU); /* r0->r10=0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD84, 0x00000000U); /* pop r3 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD88, 0x00000000U); /* pop r2 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD8C, 0x00000000U); /* pop r1 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD90, 0x00000000U); /* pop r0 */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD94, 0x00000CBDU); /* guard */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD98, 0x00001CDDU); /* native CSB MAILBOX0 writer */
++        _kgspCmp50PutU32(pSignatureVa, 0xBD9C, 0x00007C43U); /* native cleanup-and-halt */
 +#if 0
 +        /* V249's native-GSP continuation is intentionally disabled in V272. */
 +        _kgspCmp50PutU32(pSignatureVa, 0xBBAC, 0x00000CBDU); /* guard */
@@ -514,7 +525,7 @@ index 4da1151..92d2f8e 100644
 +                  "FECS=0xffffff8f SS0=0x88888888 SS1=8 "
 +                  "WPR2=0:0x1ffffe00 RESET_PLM=0xff ACR_TOKEN=0xc2 MB0=0 MB1=0 "
 +                  "header=0x00020001 ls_version=0x344 ls_id=1 tail=0x3988 "
-+                  "mutex_release=0x0d27 mailbox=0x1cdd cleanup=0x7c43@0xbd6c "
++                  "mutex_release=0x0d27 mailbox=0x1cdd cleanup=0x7c43@0xbd9c "
 +                  "g_resetPLM=f stack=0xff14 "
 +                  "stage=0xc100 gadgets=0x0cc8,0x0cbd,0x0c1d,"
 +                  "0x1d62,0x1f89,0x5ff,0x64ec\n");
@@ -542,7 +553,7 @@ index 4da1151..92d2f8e 100644
      memdescFree(pKernelGsp->pSignatureMemdesc);
  
  fail_create:
-@@ -5712,6 +6149,194 @@ fail_create:
+@@ -5712,6 +6162,194 @@
      return status;
  }
  
@@ -737,7 +748,7 @@ index 4da1151..92d2f8e 100644
  /*!
   * Verify that the version embedded in the .fwversion section of the ELF given
   * by pElfData and elfDataSize matches our NV_VERSION_STRING.
-@@ -6285,7 +6910,29 @@ kgspWaitForRmInitDone_IMPL
+@@ -6285,7 +6923,29 @@
      // Now check if RPC really succeeded (NV_VGPU_MSG_RESULT_* are defined to
      // equivalent NV_STATUS codes in RM).
      //
@@ -769,7 +780,6 @@ index 4da1151..92d2f8e 100644
      pGpu->gspRmInitialized = NV_TRUE;
  
 diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_booter_tu102.c b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_booter_tu102.c
-index 208d551..b2335f1 100644
 --- a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_booter_tu102.c
 +++ b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_booter_tu102.c
 @@ -24,11 +24,204 @@
@@ -977,7 +987,7 @@ index 208d551..b2335f1 100644
  
  static NV_STATUS
  s_executeBooterUcode_TU102
-@@ -88,6 +281,9 @@ kgspExecuteBooterLoad_TU102
+@@ -88,6 +281,9 @@
  {
      NV_STATUS status;
      NvU32 mailbox0 = 0, mailbox1 = 0;
@@ -987,7 +997,7 @@ index 208d551..b2335f1 100644
  
      KernelSec2 *pKernelSec2 = GPU_GET_KERNEL_SEC2(pGpu);
  
-@@ -106,14 +302,138 @@ kgspExecuteBooterLoad_TU102
+@@ -106,14 +302,138 @@
      NV_PRINTF(LEVEL_INFO, "executing Booter Load, sysmemAddrOfData 0x%llx\n",
                sysmemAddrOfData);
  
@@ -1127,7 +1137,6 @@ index 208d551..b2335f1 100644
          return status;
      }
 diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_falcon_tu102.c b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_falcon_tu102.c
-index 587b508..f7fbdc6 100644
 --- a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_falcon_tu102.c
 +++ b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_falcon_tu102.c
 @@ -39,6 +39,36 @@
@@ -1167,7 +1176,7 @@ index 587b508..f7fbdc6 100644
  /*!
   * Copy sizeBytes from pSrc to DMEM offset dmemDest using DMEM access port 0.
   *
-@@ -422,8 +452,23 @@ kgspExecuteHsFalcon_TU102
+@@ -422,8 +452,23 @@
      // Start CPU now
      kflcnStartCpu_HAL(pGpu, pKernelFlcn);
  
@@ -1194,10 +1203,9 @@ index 587b508..f7fbdc6 100644
      // Read mailboxes if requested
      if (pMailbox0 != NULL)
 diff --git a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
-index 0ee595f..48e8c82 100644
 --- a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
 +++ b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
-@@ -40,6 +40,279 @@
+@@ -40,6 +40,514 @@
  #include "crashcat/crashcat_report.h"
  
  #include "published/turing/tu102/dev_gsp.h"
@@ -1240,6 +1248,41 @@ index 0ee595f..48e8c82 100644
 +#define CMP50_PCIE_XP3G_PLM0                 0x0008E1B0U
 +#define CMP50_PCIE_PL_LINK_RATE_SPEED_MASK   0x00060000U
 +#define CMP50_PCIE_PL_LINK_RATE_GEN2         0x00040000U
++#define CMP50_PCIE_PL_LINK_RATE_GEN3         0x00060000U
++
++/*
++ * Volatile Gen3 fuse-shadow override, ported from the CMP 40HX method
++ * (Cyridd/cmpunlocker tu_unlock_gen3): the three Gen3-disable shadows sit
++ * at the same Turing offsets on TU102 (0 on GeForce TU102 dumps, expected
++ * 1 on CMP 50HX). They are FF-pool shadows, not OTP: resensing Row 0/1
++ * with DEBUGCTRL bit 5 set zeroes Row 0 and drops the silicon
++ * DISABLE_SW_OVERRIDE latch; restoring every other non-masked shadow
++ * under EN_SW_OVERRIDE=1 returns SEC2/GSP to production mode, then the
++ * three Gen3 shadows can be written 0. FUSE_WDATA stays 0 and CMD_WRITE
++ * is never issued, so nothing is programmed permanently.
++ */
++#define CMP50_FUSE_CTRL                      0x00021000U
++#define CMP50_FUSE_WDATA                     0x0002100CU
++#define CMP50_FUSE_EN_SW_OVERRIDE            0x00021040U
++#define CMP50_FUSE_DEBUGCTRL                 0x00021060U
++#define CMP50_FUSE_DEBUGCTRL_SENSE_ZERO      0x00000020U
++#define CMP50_FUSE_CTRL_CMD_SENSE_CTRL       3U
++#define CMP50_FUSE_CTRL_STATE_MASK           (0x1FU << 16)
++#define CMP50_FUSE_CTRL_STATE_IDLE           (4U << 16)
++#define CMP50_FUSE_DEBUGCTRL_PLM             0x000210E0U
++#define CMP50_FUSE_SHADOW_START              0x00021100U
++#define CMP50_FUSE_SHADOW_COUNT              ((0x00022000U - CMP50_FUSE_SHADOW_START) / 4U)
++#define CMP50_FUSE_OPT_DISABLE_GEN3_SPEED    0x00021250U
++#define CMP50_FUSE_OPT_PCIE_BOOT_GEN23_DIS   0x0002157CU
++#define CMP50_FUSE_OPT_PCIE_BOOT_GEN3_DIS    0x00021580U
++#define CMP50_FUSE_OPT_PRIV_SEC_EN           0x00021434U
++#define CMP50_FUSE_OPT_GSP_DEBUG_DIS         0x0002174CU
++#define CMP50_SEC2_SCP_CTL_STAT              0x00840408U
++#define CMP50_GSP_SCP_CTL_STAT               0x00110408U
++#define CMP50_SCP_CTL_STAT_DEBUG_MODE        (1U << 20)
++
++/* Module parameter defined in kernel-open/nvidia/nv.c (same nvidia.ko). */
++extern unsigned int cmp50_pcie_gen3;
 +
 +void kgspCmp50SetExploitMode(OBJGPU *pGpu, NvBool bEnabled);
 +NV_STATUS kgspCmp50RebuildStockSignature(OBJGPU *pGpu, KernelGsp *pKernelGsp);
@@ -1269,6 +1312,179 @@ index 0ee595f..48e8c82 100644
 +           CMP50_PC_CANARY_PCI_SUBDEVICE_MATCHES(pGpu->idInfo.PCISubDeviceID);
 +}
 +
++
++static NvBool
++s_cmp50FusePoisoned
++(
++    NvU32 value
++)
++{
++    return ((value & 0xFFFF0000U) == 0xBADF0000U);
++}
++
++static NvBool
++s_cmp50FuseSenseCtrlZero
++(
++    OBJGPU *pGpu
++)
++{
++    NvU32 i;
++
++    if (GPU_REG_RD32(pGpu, CMP50_FUSE_WDATA) != 0U)
++        return NV_FALSE;
++    GPU_REG_WR32(pGpu, CMP50_FUSE_CTRL, CMP50_FUSE_CTRL_CMD_SENSE_CTRL);
++    for (i = 0; i < 5000U; i++)
++    {
++        NvU32 ctrl = GPU_REG_RD32(pGpu, CMP50_FUSE_CTRL);
++
++        if (s_cmp50FusePoisoned(ctrl))
++        {
++            GPU_REG_WR32(pGpu, CMP50_FUSE_CTRL, 0U);
++            return NV_FALSE;
++        }
++        if ((i > 5U) &&
++            ((ctrl & CMP50_FUSE_CTRL_STATE_MASK) ==
++                CMP50_FUSE_CTRL_STATE_IDLE))
++        {
++            GPU_REG_WR32(pGpu, CMP50_FUSE_CTRL, 0U);
++            return (GPU_REG_RD32(pGpu, CMP50_FUSE_WDATA) == 0U) ?
++                NV_TRUE : NV_FALSE;
++        }
++        (void)osDelayUs(10U);
++    }
++    GPU_REG_WR32(pGpu, CMP50_FUSE_CTRL, 0U);
++    return NV_FALSE;
++}
++
++/*
++ * Clear the three Gen3-disable fuse shadows (volatile, this boot only).
++ * Returns NV_TRUE only when all three read back 0 with SEC2/GSP back in
++ * production mode. Every failure path restores DEBUGCTRL and closes the
++ * DEBUGCTRL_PLM gate again, and the caller falls back to the Gen2 policy.
++ */
++static NvBool
++s_cmp50ClearGen3Fuses
++(
++    OBJGPU *pGpu
++)
++{
++    NvU32 *pPre = NULL;
++    NvU32 ctrl;
++    NvU32 origDbgCtrl;
++    NvU32 i;
++    NvU32 restored = 0U;
++    NvBool ok = NV_FALSE;
++
++    if ((GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_DISABLE_GEN3_SPEED) == 0U) &&
++        (GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN23_DIS) == 0U) &&
++        (GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN3_DIS) == 0U))
++    {
++        NV_PRINTF(LEVEL_ERROR,
++                  "CMP50_GEN3: FUSE_ALREADY_CLEAR "
++                  "GEN3=%08x GEN23=%08x BOOTGEN3=%08x\n",
++                  GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_DISABLE_GEN3_SPEED),
++                  GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN23_DIS),
++                  GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN3_DIS));
++        return NV_TRUE;
++    }
++
++    ctrl = GPU_REG_RD32(pGpu, CMP50_FUSE_CTRL);
++    origDbgCtrl = GPU_REG_RD32(pGpu, CMP50_FUSE_DEBUGCTRL);
++    if (s_cmp50FusePoisoned(ctrl) ||
++        ((ctrl & CMP50_FUSE_CTRL_STATE_MASK) != CMP50_FUSE_CTRL_STATE_IDLE) ||
++        ((ctrl & 3U) != 0U) ||
++        (GPU_REG_RD32(pGpu, CMP50_FUSE_WDATA) != 0U) ||
++        s_cmp50FusePoisoned(origDbgCtrl) ||
++        !(GPU_REG_RD32(pGpu, CMP50_FUSE_DEBUGCTRL_PLM) & 0x10U))
++    {
++        NV_PRINTF(LEVEL_ERROR,
++                  "CMP50_GEN3: FUSE_PREFLIGHT_FAIL ctrl=%08x dbg=%08x "
++                  "plm=%08x wdata=%08x (Gen3 fuse stage skipped)\n",
++                  ctrl, origDbgCtrl,
++                  GPU_REG_RD32(pGpu, CMP50_FUSE_DEBUGCTRL_PLM),
++                  GPU_REG_RD32(pGpu, CMP50_FUSE_WDATA));
++        return NV_FALSE;
++    }
++
++    pPre = portMemAllocNonPaged(
++        sizeof(NvU32) * CMP50_FUSE_SHADOW_COUNT);
++    if (pPre == NULL)
++    {
++        NV_PRINTF(LEVEL_ERROR,
++                  "CMP50_GEN3: FUSE_SNAPSHOT_ALLOC_FAIL\n");
++        return NV_FALSE;
++    }
++    for (i = 0; i < CMP50_FUSE_SHADOW_COUNT; i++)
++        pPre[i] = GPU_REG_RD32(pGpu,
++                               CMP50_FUSE_SHADOW_START + i * 4U);
++
++    GPU_REG_WR32(pGpu, CMP50_FUSE_DEBUGCTRL,
++                 origDbgCtrl | CMP50_FUSE_DEBUGCTRL_SENSE_ZERO);
++    ok = s_cmp50FuseSenseCtrlZero(pGpu);
++    GPU_REG_WR32(pGpu, CMP50_FUSE_DEBUGCTRL, origDbgCtrl);
++    if (!ok)
++    {
++        NV_PRINTF(LEVEL_ERROR,
++                  "CMP50_GEN3: FUSE_SENSE_FAIL ctrl=%08x\n",
++                  GPU_REG_RD32(pGpu, CMP50_FUSE_CTRL));
++        goto out;
++    }
++
++    GPU_REG_WR32(pGpu, CMP50_FUSE_EN_SW_OVERRIDE, 1U);
++    for (i = 0; i < CMP50_FUSE_SHADOW_COUNT; i++)
++    {
++        NvU32 off = CMP50_FUSE_SHADOW_START + i * 4U;
++
++        if ((off == CMP50_FUSE_OPT_DISABLE_GEN3_SPEED) ||
++            (off == CMP50_FUSE_OPT_PCIE_BOOT_GEN23_DIS) ||
++            (off == CMP50_FUSE_OPT_PCIE_BOOT_GEN3_DIS))
++            continue;
++        if (s_cmp50FusePoisoned(pPre[i]) || (pPre[i] == 0xFFFFFFFFU))
++            continue;
++        if (GPU_REG_RD32(pGpu, off) != pPre[i])
++        {
++            GPU_REG_WR32(pGpu, off, pPre[i]);
++            if (GPU_REG_RD32(pGpu, off) == pPre[i])
++                restored++;
++        }
++    }
++    GPU_REG_WR32(pGpu, CMP50_FUSE_OPT_DISABLE_GEN3_SPEED, 0U);
++    GPU_REG_WR32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN23_DIS, 0U);
++    GPU_REG_WR32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN3_DIS, 0U);
++    (void)osDelayUs(100U);
++
++    ok = (GPU_REG_RD32(pGpu, CMP50_FUSE_EN_SW_OVERRIDE) == 1U) &&
++         (GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_DISABLE_GEN3_SPEED) == 0U) &&
++         (GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN23_DIS) == 0U) &&
++         (GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN3_DIS) == 0U) &&
++         (GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PRIV_SEC_EN) == 1U) &&
++         (GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_GSP_DEBUG_DIS) == 1U) &&
++         !s_cmp50FusePoisoned(GPU_REG_RD32(pGpu, CMP50_SEC2_SCP_CTL_STAT)) &&
++         !s_cmp50FusePoisoned(GPU_REG_RD32(pGpu, CMP50_GSP_SCP_CTL_STAT)) &&
++         !(GPU_REG_RD32(pGpu, CMP50_SEC2_SCP_CTL_STAT) &
++             CMP50_SCP_CTL_STAT_DEBUG_MODE) &&
++         !(GPU_REG_RD32(pGpu, CMP50_GSP_SCP_CTL_STAT) &
++             CMP50_SCP_CTL_STAT_DEBUG_MODE) &&
++         (GPU_REG_RD32(pGpu, CMP50_FUSE_WDATA) == 0U);
++    NV_PRINTF(LEVEL_ERROR,
++              "CMP50_GEN3: FUSE_%s restored=%u en=%08x gen3=%08x/%08x/%08x "
++              "privsec=%08x scp=%08x/%08x wdata=%08x\n",
++              ok ? "PASS" : "VERIFY_FAIL", restored,
++              GPU_REG_RD32(pGpu, CMP50_FUSE_EN_SW_OVERRIDE),
++              GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_DISABLE_GEN3_SPEED),
++              GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN23_DIS),
++              GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PCIE_BOOT_GEN3_DIS),
++              GPU_REG_RD32(pGpu, CMP50_FUSE_OPT_PRIV_SEC_EN),
++              GPU_REG_RD32(pGpu, CMP50_SEC2_SCP_CTL_STAT),
++              GPU_REG_RD32(pGpu, CMP50_GSP_SCP_CTL_STAT),
++              GPU_REG_RD32(pGpu, CMP50_FUSE_WDATA));
++
++out:
++    GPU_REG_WR32(pGpu, CMP50_FUSE_DEBUGCTRL_PLM, 0xFFFFFF8FU);
++    portMemFree(pPre);
++    return ok;
++}
++
 +static void
 +s_cmp50ApplyGen2Policy
 +(
@@ -1292,12 +1508,19 @@ index 0ee595f..48e8c82 100644
 +    NvU32 origPlLinkRate;
 +    NvU32 origLtssm;
 +    NvBool policyOk;
++    NvBool ltssmOk = NV_FALSE;
++    NvU32 targetGen = cmp50_pcie_gen3 ? 3U : 2U;
++    NvU32 capGen;
++    NvU32 cyaClearMask = (1U << 2) |
++        ((targetGen >= 3U) ? (1U << 3) : 0U);
++    const char *pcieTag = (targetGen >= 3U) ? "CMP50_GEN3" : "CMP50_GEN2";
 +
 +    if (xp3gPlm != 0xFFFFFFFFU)
 +    {
 +        NV_PRINTF(LEVEL_ERROR,
-+                  "CMP50_GEN2: PROTECTED_GATE_FAIL phase=%s "
++                  "%s: PROTECTED_GATE_FAIL phase=%s "
 +                  "XP3G_PLM=%08x VSEC=%08x PRIV_MISC=%08x\n",
++                  pcieTag,
 +                  phase, xp3gPlm, vsecDevice, privMisc);
 +        return;
 +    }
@@ -1323,22 +1546,30 @@ index 0ee595f..48e8c82 100644
 +     * CAP=453d01). Boots that came up already Gen2 never hit this because
 +     * GSP does not fight an already-unlocked block. So once the capability
 +     * reads Gen2, do not touch the policy again - only keep the target link
-+     * speed latched and return.
++     * speed latched and return. For a Gen3 target a Gen2 capability is not
++     * "already there": fall through to the fuse stage + Gen3 policy below
++     * (the policy is verified by readback before the LTSSM kick, and the
++     * host-side loop in nv.c is the backstop if adoption comes back Gen2).
 +     */
-+    if ((GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CAP) & 0xFU) >= 2U)
++    capGen = GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CAP) & 0xFU;
++    if (capGen >= targetGen)
 +    {
 +        NvU32 linkCtrl2 = GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CTRL2);
 +
-+        if ((linkCtrl2 & 0xFU) != 2U)
++        if ((linkCtrl2 & 0xFU) != targetGen)
 +            GPU_REG_WR32(pGpu, CMP50_PCIE_LINK_CTRL2,
-+                         (linkCtrl2 & ~0xFU) | 2U);
++                         (linkCtrl2 & ~0xFU) | targetGen);
 +        NV_PRINTF(LEVEL_ERROR,
-+                  "CMP50_GEN2: ALREADY_GEN2 phase=%s CAP=%08x LC2=%08x "
++                  "%s: ALREADY_GEN%u phase=%s CAP=%08x LC2=%08x "
 +                  "(not re-kicking)\n",
++                  pcieTag, targetGen,
 +                  phase, GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CAP),
 +                  GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CTRL2));
 +        return;
 +    }
++
++    if (targetGen >= 3U)
++        (void)s_cmp50ClearGen3Fuses(pGpu);
 +
 +    GPU_REG_WR32(pGpu, CMP50_PCIE_PRIV_MISC_1, privMiscWant);
 +    GPU_REG_WR32(pGpu, CMP50_PCIE_XP3G_VALUE0, 0U);
@@ -1347,13 +1578,12 @@ index 0ee595f..48e8c82 100644
 +    GPU_REG_WR32(pGpu, CMP50_PCIE_XP3G_OVERRIDE3, 4U);
 +    GPU_REG_WR32(pGpu, CMP50_PCIE_VSEC_HIERARCHY,
 +                 (origHierarchy & ~(1U << 12)) | 1U);
-+    GPU_REG_WR32(pGpu, CMP50_PCIE_CYA0, origCya0 & ~(1U << 2));
++    GPU_REG_WR32(pGpu, CMP50_PCIE_CYA0, origCya0 & ~cyaClearMask);
 +    GPU_REG_WR32(pGpu, CMP50_PCIE_LINK_CONFIG0,
-+                 (origLinkConfig0 & ~0x000C0000U) | (2U << 18));
++                 (origLinkConfig0 & ~0x000C0000U) | (targetGen << 18));
 +    GPU_REG_WR32(pGpu, CMP50_PCIE_PL_LINK_RATE,
 +                 (origPlLinkRate & ~CMP50_PCIE_PL_LINK_RATE_SPEED_MASK) |
-+                     CMP50_PCIE_PL_LINK_RATE_GEN2);
-+    GPU_REG_WR32(pGpu, CMP50_PCIE_LTSSM, 6U);
++                     (targetGen << 17));
 +
 +    policyOk =
 +        (GPU_REG_RD32(pGpu, CMP50_PCIE_XP3G_VALUE0) == 0U) &&
@@ -1367,21 +1597,32 @@ index 0ee595f..48e8c82 100644
 +          CMP50_PCIE_PRIV_MISC_1_GEN2_VAL) == 0U) &&
 +        ((GPU_REG_RD32(pGpu, CMP50_PCIE_VSEC_HIERARCHY) &
 +          ((1U << 12) | 1U)) == 1U) &&
-+        ((GPU_REG_RD32(pGpu, CMP50_PCIE_CYA0) & (1U << 2)) == 0U) &&
-+        (((GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CONFIG0) >> 18) & 3U) == 2U) &&
++        ((GPU_REG_RD32(pGpu, CMP50_PCIE_CYA0) & cyaClearMask) == 0U) &&
++        (((GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CONFIG0) >> 18) & 3U) ==
++            targetGen) &&
 +        ((GPU_REG_RD32(pGpu, CMP50_PCIE_PL_LINK_RATE) &
 +            CMP50_PCIE_PL_LINK_RATE_SPEED_MASK) ==
-+            CMP50_PCIE_PL_LINK_RATE_GEN2) &&
-+        (GPU_REG_RD32(pGpu, CMP50_PCIE_LTSSM) == 6U);
++            (targetGen << 17));
 +
-+    if (!policyOk)
++    /*
++     * Kick only after the policy readbacks pass: the LTSSM=6 write makes
++     * the card regenerate its config block from the policy held at that
++     * instant, so an unverified kick can re-derive the locked set.
++     */
++    if (policyOk)
++    {
++        GPU_REG_WR32(pGpu, CMP50_PCIE_LTSSM, 6U);
++        ltssmOk = (GPU_REG_RD32(pGpu, CMP50_PCIE_LTSSM) == 6U);
++    }
++
++    if (!policyOk || !ltssmOk)
 +    {
 +        NV_PRINTF(LEVEL_ERROR,
-+                  "CMP50_GEN2: POLICY_MISMATCH phase=%s "
++                  "%s: POLICY_MISMATCH phase=%s target_gen=%u "
 +                  "OVR=%08x/%08x VAL=%08x/%08x HIER=%08x "
 +                  "PRIV=%08x LC2=%08x CYA=%08x CFG=%08x PL=%08x "
 +                  "LTSSM=%08x\n",
-+                  phase,
++                  pcieTag, targetGen, phase,
 +                  GPU_REG_RD32(pGpu, CMP50_PCIE_XP3G_OVERRIDE0),
 +                  GPU_REG_RD32(pGpu, CMP50_PCIE_XP3G_OVERRIDE3),
 +                  GPU_REG_RD32(pGpu, CMP50_PCIE_XP3G_VALUE0),
@@ -1404,10 +1645,10 @@ index 0ee595f..48e8c82 100644
 +        GPU_REG_WR32(pGpu, CMP50_PCIE_PL_LINK_RATE, origPlLinkRate);
 +        GPU_REG_WR32(pGpu, CMP50_PCIE_LTSSM, origLtssm);
 +        NV_PRINTF(LEVEL_ERROR,
-+                  "CMP50_GEN2: POLICY_ROLLBACK phase=%s "
++                  "%s: POLICY_ROLLBACK phase=%s "
 +                  "OVR=%08x/%08x VAL=%08x/%08x LC2=%08x "
 +                  "CFG=%08x PL=%08x LTSSM=%08x\n",
-+                  phase,
++                  pcieTag, phase,
 +                  GPU_REG_RD32(pGpu, CMP50_PCIE_XP3G_OVERRIDE0),
 +                  GPU_REG_RD32(pGpu, CMP50_PCIE_XP3G_OVERRIDE3),
 +                  GPU_REG_RD32(pGpu, CMP50_PCIE_XP3G_VALUE0),
@@ -1430,22 +1671,24 @@ index 0ee595f..48e8c82 100644
 +     * again (journal of 192.168.1.224, boots of 2026-09-13/14 vs
 +     * 2026-09-17). Seeding it here is what restarts that chain.
 +     */
-+    if ((GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CAP) & 0xFU) >= 2U)
++    capGen = GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CAP) & 0xFU;
++    if (capGen >= 2U)
 +    {
 +        NvU32 linkCtrl2 = GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CTRL2);
++        NvU32 latchGen = (capGen < targetGen) ? capGen : targetGen;
 +
-+        if ((linkCtrl2 & 0xFU) != 2U)
++        if ((linkCtrl2 & 0xFU) != latchGen)
 +        {
 +            GPU_REG_WR32(pGpu, CMP50_PCIE_LINK_CTRL2,
-+                         (linkCtrl2 & ~0xFU) | 2U);
++                         (linkCtrl2 & ~0xFU) | latchGen);
 +        }
 +    }
 +
 +    NV_PRINTF(LEVEL_ERROR,
-+              "CMP50_GEN2: POLICY_PASS phase=%s CAP=%08x CAP2=%08x "
++              "%s: POLICY_PASS phase=%s target_gen=%u CAP=%08x CAP2=%08x "
 +              "STAT=%08x XP3G=%08x/%08x/%08x/%08x "
 +              "VSEC=%08x/%08x PRIV=%08x LC2=%08x CFG=%08x PL=%08x\n",
-+              phase,
++              pcieTag, phase, targetGen,
 +              GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CAP),
 +              GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CAP2),
 +              GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_STATUS),
@@ -1477,7 +1720,7 @@ index 0ee595f..48e8c82 100644
  #include "published/turing/tu102/dev_gsp_addendum.h"
  #include "published/turing/tu102/dev_riscv_pri.h"
  #include "published/turing/tu102/dev_fbif_v4.h"
-@@ -306,6 +551,12 @@ kgspFreeBootArgs_TU102
+@@ -306,6 +814,12 @@
          memdescDestroy(pKernelGsp->pSignatureMemdesc);
          pKernelGsp->pSignatureMemdesc = NULL;
      }
@@ -1490,7 +1733,7 @@ index 0ee595f..48e8c82 100644
  
      // Release sysmem heap memory
      if (pKernelGsp->pSysmemHeapDescriptor != NULL)
-@@ -496,6 +747,86 @@ _kgspGetBooterLoadArgs
+@@ -496,6 +1010,86 @@
      return 0;
  }
  
@@ -1577,7 +1820,7 @@ index 0ee595f..48e8c82 100644
  /*!
   * Boot GSP-RM.
   *
-@@ -528,6 +859,408 @@ kgspBootstrap_TU102
+@@ -528,6 +1122,408 @@
  {
      NV_STATUS status;
      KernelFalcon *pKernelFalcon = staticCast(pKernelGsp, KernelFalcon);
@@ -1986,7 +2229,7 @@ index 0ee595f..48e8c82 100644
  
      // Execute Scrubber if needed
      if (((bootMode == KGSP_BOOT_MODE_SR_RESUME) || (bootMode == KGSP_BOOT_MODE_NORMAL)) &&
-@@ -550,27 +1283,96 @@ kgspBootstrap_TU102
+@@ -550,27 +1546,96 @@
              NV_ASSERT_OK_OR_RETURN(kflcnReset_HAL(pGpu, pKernelFalcon));
  
              status = kgspExecuteFwsec_HAL(pGpu, pKernelGsp, pKernelGsp->pPreparedFwsecCmd);
@@ -2088,7 +2331,7 @@ index 0ee595f..48e8c82 100644
      // Send init RPCs necessary for GSP-RM booting, before creating OBJGPU.
      // Skips for suspend/resume as GSP saves/restores context
      if (bootMode == KGSP_BOOT_MODE_NORMAL)
-@@ -615,6 +1417,23 @@ kgspBootstrap_TU102
+@@ -615,6 +1680,23 @@
  
      NV_PRINTF(LEVEL_INFO, "GSP FW RM ready.\n");
  
@@ -2112,7 +2355,7 @@ index 0ee595f..48e8c82 100644
      return NV_OK;
  }
  
-@@ -715,6 +1534,18 @@ kgspGetGspRmBootUcodeStorage_TU102
+@@ -715,6 +1797,18 @@
  {
      const BINDATA_ARCHIVE *pBinArchive = kgspGetBinArchiveGspRmBoot_HAL(pKernelGsp);
  
