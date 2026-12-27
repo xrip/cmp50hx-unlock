@@ -23,7 +23,7 @@
 //     manual -gen2 — even when triggered concurrently, only one process enters the "load/unload BYOVD drivers + grab BAR0"
 //     critical section, eliminating the state corruption caused by two processes contending for driver service names and link registers
 //  2. Auto-start channels converged to "two mutually-exclusive serial paths": Run key tries first at logon (may fail if the GPU isn't ready,
-//     silently cedes), SYSTEM task delays 30s and confirms; the other 13 path types (outside HKCU/HKLM Run)
+//     silently cedes), SYSTEM task delays 20s and confirms; the other 13 path types (outside HKCU/HKLM Run)
 //     all run in user mode and cannot `sc start` a kernel driver, so they are not used (see design doc)
 //  3. Locate the 50HX; retry up to 3 times (2s interval), tolerating false failures from slow GPU initialization
 // v2.4 key changes (community compatibility):
@@ -171,7 +171,7 @@ func regTaskOnly() {
 		os.Exit(1)
 	}
 	// v2.6.0: Run key = try once at logon (may fail if GPU isn't ready yet, silently cedes);
-	// SYSTEM task delays 30s to confirm. Both are serialized by gen2Main's single-instance mutex so they can't race for the driver.
+	// SYSTEM task delays 20s to confirm. Both are serialized by gen2Main's single-instance mutex so they can't race for the driver.
 	setRunKey()
 	msgbox("50HX Installer", "Gen2 logon auto-start task registered.\nGen2 unlock will run automatically at next logon (silent, drivers are removed when done).", mbIconInfo)
 }
@@ -857,7 +857,7 @@ func install() {
 	// forcing a retrain puts the GPU / link into an abnormal state, breaking the EFI takeover on next boot, or
 	// failing nvlddmkm initialization (observed: device reports code 19 / Windows boots abnormally into Safe Mode).
 	// Correct timing = after reboot, at logon (matches the manual recipe; verified stable).
-	// v2.6.0: two-path mutex-serial design - Run key tries at logon + SYSTEM task delays 30s to confirm;
+	// v2.6.0: two-path mutex-serial design - Run key tries at logon + SYSTEM task delays 20s to confirm;
 	// the single-instance mutex (gen2AcquireSingleInstance) keeps both paths from entering the driver-load critical section at once.
 	// The Run key, running with normal user permissions, cannot 'sc start' a driver -> automatically deferred to the SYSTEM task (silent).
 	fmt.Println("[7/8] Register Gen2 logon auto-start (SYSTEM task + Run key, mutex-serial)...")
@@ -1155,7 +1155,7 @@ func setRunKey() {
 	fmt.Println("  Gen2 Run key written (HKCU, tries at logon; SYSTEM task is the authoritative channel): " + abs)
 }
 
-// setupGen2Task: v2.4.6 core - register a SYSTEM scheduled task that, at logon (delayed 30s),
+// setupGen2Task: v2.4.6 core - register a SYSTEM scheduled task that, at logon (delayed 20s),
 // silently runs -gen2 with maximum permissions.
 //
 // Why it is needed: the driver service is demand-start; after logon it must be brought up via 'sc start',
@@ -1197,11 +1197,11 @@ func setupGen2Task() error {
 	for attempt := 1; attempt <= 3; attempt++ {
 		out, cerr := hxcore.RunOut("schtasks.exe", "/create", "/tn", tn,
 			"/tr", fmt.Sprintf("\"%s\" %s -silent -guard", abs, genFlag),
-			"/sc", "onlogon", "/ru", "SYSTEM", "/delay", "0000:30", "/f")
+			"/sc", "onlogon", "/ru", "SYSTEM", "/delay", "0000:20", "/f")
 		// Authoritative verdict = exit code 0. The task is written to the scheduler service (the "SUCCESS/success" string is unreliable on Chinese machines - do not depend on it).
 		// Only a non-zero exit code counts as a real failure; exit code 0 is always treated as success, with no second query (avoids false reports from the submit-delay race).
 		if cerr == nil {
-			fmt.Println("  Gen2 task registered (SYSTEM, logon delay 30s, silent): " + abs)
+			fmt.Println("  Gen2 task registered (SYSTEM, logon delay 20s, silent): " + abs)
 			return nil
 		}
 		lastErr = strings.TrimSpace(out)
@@ -1343,7 +1343,7 @@ func gen2Main() {
 
 	// Locate the 50HX (VEN_10DE&DEV_1E09); do not hard-code the BDF.
 	// v2.6.0: slow GPU initialisation (the 50HX not yet ready at boot) can occasionally cause location failure ->
-	// retry up to 3 times, to avoid "false failure" causing this boot session to not unlock (the SYSTEM task at +30s will confirm again).
+	// retry up to 3 times, to avoid "false failure" causing this boot session to not unlock (the SYSTEM task at +20s will confirm again).
 	var gpuBDF uint32
 	gpuFound := false
 	for attempt := 1; attempt <= 3; attempt++ {
