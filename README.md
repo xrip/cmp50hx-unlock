@@ -615,6 +615,24 @@ bridge to retrain, and waits for an active 5.0 GT/s link.
 The tested CMP50HX path does not use a Link Disable cycle. See
 `docs/CMP50HX-PCIE-LINK-DISABLE-AUDIT.md` for the live negative result.
 
+### Gen3 target (default, with Gen2 fallback)
+
+Module parameter `cmp50_pcie_gen3=1` (default) targets PCIe Gen3, ported
+from the CMP 40HX volatile fuse-shadow unlock (Cyridd/cmpunlocker v3.2.1):
+patch 01 first clears the three Gen3-disable fuse shadows
+(`0x21250`/`0x2157c`/`0x21580`) via the Row-0 resense sequence — volatile,
+no OTP writes (`FUSE_WDATA` stays 0, `CMD_WRITE` never issued) — then
+applies the Gen3 policy (`0x8C040` bits `[19:18]=3`, `0x8C1C0` speed
+`0x00060000`, CYA bits 2+3 clear) and latches `TLS=3`. Patch 04 mirrors
+the same values and retrains at 8 GT/s; if the card adopts only Gen2 or
+the 8 GT/s training fails, it logs `ADOPT_FALLBACK_GEN2` /
+`FALLBACK_GEN2` and trains at Gen2 instead. Set `cmp50_pcie_gen3=0` (or
+`CMP50_PCIE_GEN=2` for the `cmp50hx-gen2` boot service, which implements
+the same sequence) for the proven Gen2-only behaviour. Confirm the live
+result with `lspci -s <BDF> -vv | grep LnkSta` (8GT/s) and the
+`CMP50_GEN3: RETRAIN_PASS` dmesg line; Gen3 on TU102 still needs
+hardware confirmation per host/slot/riser.
+
 ### IDA proof and live result
 
 **I:** `pcie_apply_link_speed_policy` at `0x4CB25B8` is the stock reason these

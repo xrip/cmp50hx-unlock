@@ -158,9 +158,17 @@ for patch_file in "${patch_files[@]}"; do
     patch -d "${source_dir}" -p1 < "${patch_file}" >/dev/null
 done
 
-grep -q 'CMP50_GEN2: POLICY_PASS' \
+grep -q ': POLICY_PASS' \
     "${source_dir}/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c"
-grep -q 'CMP50_GEN2: RETRAIN_PASS' \
+grep -q 'CMP50_GEN3' \
+    "${source_dir}/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c"
+grep -q 's_cmp50ClearGen3Fuses' \
+    "${source_dir}/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c"
+grep -q 'CMP50_PCIE_DEBUGCTRL_PLM' \
+    "${source_dir}/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c"
+grep -q ': RETRAIN_PASS' \
+    "${source_dir}/kernel-open/nvidia/nv.c"
+grep -q 'cmp50_pcie_gen3' \
     "${source_dir}/kernel-open/nvidia/nv.c"
 grep -q 'CMP50_PCIE_DIAG_V1' "${source_dir}/kernel-open/nvidia/nv.c"
 if grep -Eq '0x0008E1B[48C]U|0x008205(7C|80|20)U' "${patch_files[@]}"; then
@@ -187,6 +195,7 @@ grep -a -q 'CMP50_STOCKFLOW_' "${artifact_dir}/nvidia.ko"
 grep -a -q 'CMP50_GSP_READY_' "${artifact_dir}/nvidia.ko"
 grep -a -q 'CMP50_REBAR' "${artifact_dir}/nvidia.ko"
 grep -a -q 'CMP50_PCIE_DIAG_V1' "${artifact_dir}/nvidia.ko"
+grep -a -q 'CMP50_GEN3' "${artifact_dir}/nvidia.ko"
 grep -q 'NV2080_CTRL_GR_INFO_INDEX_RT_CORE_COUNT' "${source_dir}/src/nvidia/src/kernel/gpu/gr/kernel_graphics.c"
 grep -q 'data = 56U' "${source_dir}/src/nvidia/src/kernel/gpu/gr/kernel_graphics.c"
 

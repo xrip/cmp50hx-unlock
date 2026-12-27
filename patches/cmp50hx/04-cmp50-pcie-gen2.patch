@@ -1,5 +1,4 @@
 diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
-index b771a00..1a2b3c4 100644
 --- a/kernel-open/nvidia/nv.c
 +++ b/kernel-open/nvidia/nv.c
 @@ -65,6 +65,10 @@
@@ -13,11 +12,10 @@ index b771a00..1a2b3c4 100644
  
  #include <sound/core.h>             /* HDA struct snd_card */
  
-@@ -1362,6 +1366,295 @@
- #endif
+@@ -1363,6 +1367,367 @@
  }
  
-+/*
+ /*
 + * The capability adoption is one-shot per power cycle: once the card has
 + * regenerated its PCIe config block, no later kick re-derives it. On a cold
 + * boot GSP reverts the policy at gsp-ready and the driver's kick a moment
@@ -29,6 +27,18 @@ index b771a00..1a2b3c4 100644
 +module_param(cmp50_gen2_adopt, uint, 0444);
 +MODULE_PARM_DESC(cmp50_gen2_adopt,
 +    "CMP 50HX: adopt the Gen2 capability from the driver (0=leave it to the boot service)");
++
++/*
++ * Target PCIe generation for the capability unlock. 3 (default) attempts
++ * the volatile Gen3 fuse-shadow unlock from patch 01 (post-booter) plus the
++ * Gen3 policy here, and falls back to Gen2 when the card does not adopt
++ * Gen3 or the 8 GT/s retrain does not train. 0 selects the proven Gen2-only
++ * path. Read by the RM side (kernel_gsp_tu102.c) via extern, same nvidia.ko.
++ */
++unsigned int cmp50_pcie_gen3 = 1;
++module_param(cmp50_pcie_gen3, uint, 0444);
++MODULE_PARM_DESC(cmp50_pcie_gen3,
++    "CMP 50HX: target PCIe generation (non-zero=Gen3 with Gen2 fallback, 0=Gen2 only)");
 +
 +static NvBool
 +nv_cmp50hx_is_supported(struct pci_dev *gpu)
@@ -110,6 +120,11 @@ index b771a00..1a2b3c4 100644
 +    int attempt;
 +    int gate_try;
 +    int adopt_try;
++    unsigned int target_gen = cmp50_pcie_gen3 ? 3U : 2U;
++    unsigned int effective_gen;
++    unsigned int try_gen;
++    const char *adopt_tag = (target_gen >= 3U) ? "CMP50_GEN3" : "CMP50_GEN2";
++    u32 upstream_cap = ~0U;
 +
 +    if (!nv_cmp50hx_is_supported(gpu))
 +        return;
@@ -190,11 +205,14 @@ index b771a00..1a2b3c4 100644
 +        hierarchy = readl(bar0 + 0x88610);
 +        writel((hierarchy & ~(1U << 12)) | 1U, bar0 + 0x88610);
 +        cya0 = readl(bar0 + 0x8c2c0);
-+        writel(cya0 & ~(1U << 2), bar0 + 0x8c2c0);
++        writel(cya0 & ~((1U << 2) | ((target_gen >= 3U) ? (1U << 3) : 0U)),
++               bar0 + 0x8c2c0);
 +        link_config = readl(bar0 + 0x8c040);
-+        writel((link_config & ~0x000C0000U) | (2U << 18), bar0 + 0x8c040);
++        writel((link_config & ~0x000C0000U) | (target_gen << 18),
++               bar0 + 0x8c040);
 +        pl_link_rate = readl(bar0 + 0x8c1c0);
-+        writel((pl_link_rate & ~0x00060000U) | 0x00040000U, bar0 + 0x8c1c0);
++        writel((pl_link_rate & ~0x00060000U) | (target_gen << 17),
++               bar0 + 0x8c1c0);
 +
 +        policy_ok =
 +            (readl(bar0 + 0x8e110) == 1U) &&
@@ -202,9 +220,11 @@ index b771a00..1a2b3c4 100644
 +            ((readl(bar0 + 0x8841c) & ((1U << 11) | (1U << 13))) ==
 +                ((1U << 11) | (1U << 13))) &&
 +            ((readl(bar0 + 0x88610) & ((1U << 12) | 1U)) == 1U) &&
-+            ((readl(bar0 + 0x8c2c0) & (1U << 2)) == 0U) &&
-+            (((readl(bar0 + 0x8c040) >> 18) & 3U) == 2U) &&
-+            ((readl(bar0 + 0x8c1c0) & 0x00060000U) == 0x00040000U);
++            ((readl(bar0 + 0x8c2c0) &
++              ((1U << 2) | ((target_gen >= 3U) ? (1U << 3) : 0U))) == 0U) &&
++            (((readl(bar0 + 0x8c040) >> 18) & 3U) == target_gen) &&
++            ((readl(bar0 + 0x8c1c0) & 0x00060000U) ==
++                (target_gen << 17));
 +
 +        if (policy_ok)
 +        {
@@ -214,7 +234,7 @@ index b771a00..1a2b3c4 100644
 +        msleep(100);
 +
 +        ret = pcie_capability_read_dword(gpu, PCI_EXP_LNKCAP, &gpu_cap);
-+        if (!ret && ((gpu_cap & PCI_EXP_LNKCAP_SLS) >= 2U))
++        if (!ret && ((gpu_cap & PCI_EXP_LNKCAP_SLS) >= target_gen))
 +            break;
 +    }
 +
@@ -240,62 +260,112 @@ index b771a00..1a2b3c4 100644
 +        iounmap(bar0);
 +        return;
 +    }
-+    NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
-+                  "CMP50_GEN2: ADOPT_PASS mode=normal cap=%08x tries=%d\n",
-+                  gpu_cap, adopt_try);
-+
-+    ret = pcie_capability_read_word(gpu, PCI_EXP_LNKCTL2, &gpu_ctl2);
-+    if (ret)
-+        goto capability_error;
-+    ret = pcie_capability_read_word(upstream, PCI_EXP_LNKCTL2,
-+                                    &upstream_ctl2);
-+    if (ret)
-+        goto capability_error;
-+
-+    gpu_ctl2 = (gpu_ctl2 & ~PCI_EXP_LNKCTL2_TLS) |
-+               PCI_EXP_LNKCTL2_TLS_5_0GT;
-+    upstream_ctl2 = (upstream_ctl2 & ~PCI_EXP_LNKCTL2_TLS) |
-+                    PCI_EXP_LNKCTL2_TLS_5_0GT;
-+    ret = pcie_capability_write_word(gpu, PCI_EXP_LNKCTL2, gpu_ctl2);
-+    if (ret)
-+        goto capability_error;
-+    ret = pcie_capability_write_word(upstream, PCI_EXP_LNKCTL2,
-+                                     upstream_ctl2);
-+    if (ret)
-+        goto capability_error;
-+    nv_cmp50hx_log_gen2_state(nv, gpu, upstream, bar0,
-+                              "after_target_writes");
-+    ret = pcie_capability_read_word(upstream, PCI_EXP_LNKCTL, &upstream_ctl);
-+    if (ret)
-+        goto capability_error;
-+    ret = pcie_capability_write_word(upstream, PCI_EXP_LNKCTL,
-+                                     upstream_ctl | PCI_EXP_LNKCTL_RL);
-+    if (ret)
-+        goto capability_error;
-+
-+    for (attempt = 0; attempt < 20; attempt++)
++    effective_gen = gpu_cap & PCI_EXP_LNKCAP_SLS;
++    if (effective_gen > target_gen)
++        effective_gen = target_gen;
++    if ((target_gen >= 3U) && (effective_gen < 3U))
 +    {
-+        msleep(100);
-+        ret = pcie_capability_read_word(gpu, PCI_EXP_LNKSTA, &link_status);
-+        if (!ret &&
-+            ((link_status & PCI_EXP_LNKSTA_CLS) >=
-+             PCI_EXP_LNKSTA_CLS_5_0GB))
-+        {
-+            nv_cmp50hx_log_gen2_state(nv, gpu, upstream, bar0,
-+                                      "retrain_pass_normal");
-+            NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
-+                          "CMP50_GEN2: RETRAIN_PASS mode=normal "
-+                          "status=%04x attempt=%d\n",
-+                          link_status, attempt + 1);
-+            iounmap(bar0);
-+            return;
-+        }
++        NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                      "CMP50_GEN3: ADOPT_FALLBACK_GEN2 cap=%08x tries=%d "
++                      "(Gen3 not adopted; training Gen2)\n",
++                      gpu_cap, adopt_try);
++    }
++    NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                  "%s: ADOPT_PASS mode=normal cap=%08x tries=%d gen=%u\n",
++                  adopt_tag, gpu_cap, adopt_try, effective_gen);
++
++    /*
++     * The upstream port must advertise the effective generation too;
++     * otherwise clamp to what it supports (never above Gen2 here).
++     */
++    ret = pcie_capability_read_dword(upstream, PCI_EXP_LNKCAP,
++                                     &upstream_cap);
++    if (!ret && ((upstream_cap & PCI_EXP_LNKCAP_SLS) < effective_gen))
++    {
++        unsigned int up_gen = upstream_cap & PCI_EXP_LNKCAP_SLS;
++
++        NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                      "CMP50_PCIE: UPSTREAM_CAP_CLAMP cap=%08x "
++                      "up_gen=%u (was %u)\n",
++                      upstream_cap, up_gen, effective_gen);
++        effective_gen = up_gen ? up_gen : 2U;
++        if (effective_gen < 2U)
++            effective_gen = 2U;
 +    }
 +
-+    nv_cmp50hx_log_gen2_state(nv, gpu, upstream, bar0, "retrain_fail");
-+    NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
-+                  "CMP50_GEN2: RETRAIN_FAIL status=%04x ret=%d\n",
-+                  link_status, ret);
++    /*
++     * Train at the effective generation; on failure step down one
++     * generation (Gen3 -> Gen2) and retrain, mirroring the CMP 40HX
++     * Gen3-bring-up fallback. A link that never reaches Gen2 is logged
++     * as RETRAIN_FAIL exactly as before.
++     */
++    for (try_gen = effective_gen; ; try_gen--)
++    {
++        u16 want_cls = (try_gen >= 3U) ? PCI_EXP_LNKSTA_CLS_8_0GB :
++            PCI_EXP_LNKSTA_CLS_5_0GB;
++        const char *try_tag = (try_gen >= 3U) ? "CMP50_GEN3" : "CMP50_GEN2";
++
++        ret = pcie_capability_read_word(gpu, PCI_EXP_LNKCTL2, &gpu_ctl2);
++        if (ret)
++            goto capability_error;
++        ret = pcie_capability_read_word(upstream, PCI_EXP_LNKCTL2,
++                                        &upstream_ctl2);
++        if (ret)
++            goto capability_error;
++
++        gpu_ctl2 = (gpu_ctl2 & ~PCI_EXP_LNKCTL2_TLS) |
++                   ((try_gen >= 3U) ? PCI_EXP_LNKCTL2_TLS_8_0GT :
++                    PCI_EXP_LNKCTL2_TLS_5_0GT);
++        upstream_ctl2 = (upstream_ctl2 & ~PCI_EXP_LNKCTL2_TLS) |
++                        ((try_gen >= 3U) ? PCI_EXP_LNKCTL2_TLS_8_0GT :
++                         PCI_EXP_LNKCTL2_TLS_5_0GT);
++        ret = pcie_capability_write_word(gpu, PCI_EXP_LNKCTL2, gpu_ctl2);
++        if (ret)
++            goto capability_error;
++        ret = pcie_capability_write_word(upstream, PCI_EXP_LNKCTL2,
++                                         upstream_ctl2);
++        if (ret)
++            goto capability_error;
++        nv_cmp50hx_log_gen2_state(nv, gpu, upstream, bar0,
++                                  "after_target_writes");
++        ret = pcie_capability_read_word(upstream, PCI_EXP_LNKCTL,
++                                        &upstream_ctl);
++        if (ret)
++            goto capability_error;
++        ret = pcie_capability_write_word(upstream, PCI_EXP_LNKCTL,
++                                         upstream_ctl | PCI_EXP_LNKCTL_RL);
++        if (ret)
++            goto capability_error;
++
++        for (attempt = 0; attempt < 20; attempt++)
++        {
++            msleep(100);
++            ret = pcie_capability_read_word(gpu, PCI_EXP_LNKSTA,
++                                            &link_status);
++            if (!ret &&
++                ((link_status & PCI_EXP_LNKSTA_CLS) >= want_cls))
++            {
++                nv_cmp50hx_log_gen2_state(nv, gpu, upstream, bar0,
++                                          "retrain_pass_normal");
++                NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                              "%s: RETRAIN_PASS mode=normal "
++                              "status=%04x attempt=%d gen=%u\n",
++                              try_tag, link_status, attempt + 1, try_gen);
++                iounmap(bar0);
++                return;
++            }
++        }
++
++        nv_cmp50hx_log_gen2_state(nv, gpu, upstream, bar0, "retrain_fail");
++        NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                      "%s: RETRAIN_FAIL gen=%u status=%04x ret=%d\n",
++                      try_tag, try_gen, link_status, ret);
++        if (try_gen <= 2U)
++            break;
++        NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                      "CMP50_GEN3: FALLBACK_GEN2 (8 GT/s did not train; "
++                      "retrying at Gen2)\n");
++    }
 +    iounmap(bar0);
 +    return;
 +
@@ -306,10 +376,11 @@ index b771a00..1a2b3c4 100644
 +                  ret);
 +    iounmap(bar0);
 +}
- /*
++/*
   * Brings up the device on the first file open. Assumes nvl->ldata_lock is held.
   */
-@@ -1521,6 +1814,8 @@
+ int nv_start_device(nv_state_t *nv, nvidia_stack_t *sp)
+@@ -1521,6 +1886,8 @@
          goto failed_release_irq;
      }
  
@@ -318,4 +389,3 @@ index b771a00..1a2b3c4 100644
      /* Generate and cache the UUID for future callers */
      (void)rm_get_gpu_uuid_raw(sp, nv);
  
-
