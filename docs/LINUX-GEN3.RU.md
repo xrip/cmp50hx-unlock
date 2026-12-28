@@ -245,7 +245,7 @@ sudo reboot
 
 1. загрузить или дождаться NVIDIA-драйвера и всех трёх CMP 50HX;
 2. дождаться, пока все GPU покажут `P8` от idle-governor;
-3. если все линки уже Gen3 x16 — только защёлкнуть `TLS=3`, не опуская линк;
+3. если все линки уже Gen3 — только защёлкнуть `TLS=3`, не опуская линк;
 4. иначе для каждой GPU:
    - `SET_PCIE_SPEED(2)` → `status=0x0`, линк `5.0 GT/s x16`;
    - `SET_PCIE_SPEED(3)` → `status=0x40` (ожидаемо), линк остаётся Gen2;
@@ -266,7 +266,7 @@ cmp50hx-gen3-train: 0000:03:00.0: requesting Gen3 target via RM SET_PCIE_SPEED(3
 cmp50hx-gen3-train: 0000:03:00.0: RM SET_PCIE_SPEED(3) rejected (link Gen2); root-port retrain will finish the transition
 cmp50hx-gen3-train: running fork policy/retrain helper with CMP50_PCIE_GEN=3
 cmp50hx-gen3-train: 0000:03:00.0: PASS, link at 8.0 GT/s PCIe (upstream Gen3 x16, target TLS=3)
-cmp50hx-gen3-train: PASS_GEN3_TRAINED: all 3 CMP 50HX cards at Gen3 x16
+cmp50hx-gen3-train: PASS_GEN3_TRAINED: all 3 CMP 50HX cards at Gen3
 cmp50hx-gen3-train: llama-server.service active; http://127.0.0.1:8080/health -> 200
 ```
 
@@ -387,7 +387,7 @@ userspace-retrain пишется в `cmp50hx-gen3.service` строкой
 - `docs/LINUX-GEN3.md` — английское руководство;
 - `docs/LINUX-GEN3.RU.md` — это русское руководство;
 - `patches/cmp50hx/10-cmp50-early-gen3-retrain.patch` и изменение `build.sh` —
-  патч ядра, сохраняющий Gen3-capability через загрузку GSP (уже в ветке
+  патч ядра, сохраняющий Gen3-capability через загрузку GSP (включён в
   `master`).
 
 Управляющая обёртка конкретного хоста `cmp50hx-pcie` намеренно не включена.

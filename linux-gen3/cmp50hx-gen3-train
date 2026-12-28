@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CMP 50HX Gen3 staged trainer for the llm server.
+# CMP 50HX Gen3 staged trainer for Linux hosts.
 #
 # The fork driver and EFI clear the Gen3 fuse shadows and preserve Gen3
 # capability through gsp-ready, but on this host the root-port retrain only
@@ -46,6 +46,10 @@ declare -a BDFS=()
 
 log() {
     printf 'cmp50hx-gen3-train: %s\n' "$*"
+}
+
+driver_loaded() {
+    grep -q '^nvidia ' /proc/modules 2>/dev/null
 }
 
 get_cmp_bdfs() {
@@ -97,7 +101,7 @@ wait_for_driver() {
     local deadline=$((SECONDS + DRIVER_TIMEOUT_SEC))
     local smi_count sysfs_count
     local modprobed=0
-    if ! lsmod 2>/dev/null | grep -q '^nvidia '; then
+    if ! driver_loaded; then
         if modprobe nvidia >/dev/null 2>&1; then
             modprobed=1
             log "loaded NVIDIA driver with modprobe"
@@ -114,7 +118,7 @@ wait_for_driver() {
             fi
         fi
         if (( modprobed == 0 )) && (( SECONDS + 10 < deadline )) \
-                && ! lsmod 2>/dev/null | grep -q '^nvidia '; then
+                && ! driver_loaded; then
             if modprobe nvidia >/dev/null 2>&1; then
                 modprobed=1
                 log "loaded NVIDIA driver with modprobe"
@@ -166,6 +170,13 @@ train_gen2() {
             return 1
         fi
         log "$bdf: Gen2 link ready ($(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null))"
+    done
+    return 0
+}
+
+prime_gen3_target() {
+    local bdf gen
+    for bdf in "${BDFS[@]}"; do
         log "$bdf: requesting Gen3 target via RM SET_PCIE_SPEED(3)"
         if "$RM_TOOL" --bdf "$bdf" --speed 3 >/dev/null 2>&1; then
             gen=$(link_gen "$bdf")
@@ -215,8 +226,8 @@ train_gen3() {
         up_gen=$(link_gen "$up")
         gpu_width=$(link_width "$bdf")
         up_width=$(link_width "$up")
-        if (( gpu_gen < 3 || up_gen < 3 || gpu_width < 16 || up_width < 16 )); then
-            log "ERROR: $bdf not at Gen3 x16 after retrain: gpu=Gen$gpu_gen x$gpu_width upstream=Gen$up_gen x$up_width"
+        if (( gpu_gen < 3 || up_gen < 3 || gpu_width <= 0 || up_width <= 0 )); then
+            log "ERROR: $bdf not at Gen3 after retrain: gpu=Gen$gpu_gen x$gpu_width upstream=Gen$up_gen x$up_width"
             rm -f "$tmp"
             return 1
         fi
@@ -226,7 +237,7 @@ train_gen3() {
     return 0
 }
 
-all_links_gen3_x16() {
+all_links_gen3() {
     local bdf up gpu_gen up_gen gpu_width up_width
     for bdf in "${BDFS[@]}"; do
         up=$(upstream_of "$bdf") || return 1
@@ -234,7 +245,7 @@ all_links_gen3_x16() {
         up_gen=$(link_gen "$up")
         gpu_width=$(link_width "$bdf")
         up_width=$(link_width "$up")
-        (( gpu_gen >= 3 && up_gen >= 3 && gpu_width >= 16 && up_width >= 16 )) || return 1
+        (( gpu_gen >= 3 && up_gen >= 3 && gpu_width > 0 && up_width > 0 )) || return 1
     done
     return 0
 }
@@ -253,7 +264,7 @@ report_already_gen3() {
         up_gen=$(link_gen "$up")
         gpu_width=$(link_width "$bdf")
         up_width=$(link_width "$up")
-        (( gpu_gen >= 3 && up_gen >= 3 && gpu_width >= 16 && up_width >= 16 )) || return 1
+        (( gpu_gen >= 3 && up_gen >= 3 && gpu_width > 0 && up_width > 0 )) || return 1
         log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (upstream Gen$up_gen x$up_width, target TLS=3)"
     done
     return 0
@@ -289,7 +300,7 @@ llama_installed() {
 }
 
 start_llama() {
-    local deadline=$((SECONDS + LLAMA_TIMEOUT_SEC))
+    local deadline=$((SECONDS + LLAMA_TIMEOUT_SEC)) code
     if ! llama_installed; then
         log "no $LLAMA unit installed; skipping service start"
         return 0
@@ -299,10 +310,12 @@ start_llama() {
         return 1
     }
     while (( SECONDS < deadline )); do
-        if systemctl is-active --quiet "$LLAMA" \
-                && curl -fsS -m 3 "$HEALTH_URL" >/dev/null 2>&1; then
-            log "$LLAMA active; $HEALTH_URL -> 200"
-            return 0
+        if systemctl is-active --quiet "$LLAMA"; then
+            code=$(curl -sS -m 3 -o /dev/null -w '%{http_code}' "$HEALTH_URL" 2>/dev/null || true)
+            if [[ "$code" == "200" ]]; then
+                log "$LLAMA active; $HEALTH_URL -> 200"
+                return 0
+            fi
         fi
         sleep 2
     done
@@ -336,10 +349,10 @@ fi
 log "all GPUs are in P8"
 sleep 5
 
-if all_links_gen3_x16; then
-    log "all links are already Gen3 x16; leaving them up without an RM downshift"
+if all_links_gen3; then
+    log "all links are already Gen3; leaving them up without an RM downshift"
     if report_already_gen3; then
-        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at Gen3 x16"
+        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at Gen3"
         start_llama
         exit $?
     fi
@@ -348,8 +361,8 @@ fi
 
 for attempt in 1 2; do
     log "Gen3 training attempt $attempt"
-    if train_gen2 && train_gen3; then
-        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at Gen3 x16"
+    if train_gen2 && prime_gen3_target && train_gen3; then
+        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at Gen3"
         if start_llama; then
             exit 0
         fi

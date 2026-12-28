@@ -247,7 +247,7 @@ sudo reboot
 
 1. load or wait for the NVIDIA driver and all three CMP 50HX devices;
 2. wait for all GPUs to report `P8` from the idle governor;
-3. if every link is already Gen3 x16, only latch `TLS=3` and do not downshift;
+3. if every link is already Gen3, only latch `TLS=3` and do not downshift;
 4. otherwise, for each GPU:
    - `SET_PCIE_SPEED(2)` → `status=0x0`, link `5.0 GT/s x16`;
    - `SET_PCIE_SPEED(3)` → `status=0x40` (expected), link stays Gen2;
@@ -268,7 +268,7 @@ cmp50hx-gen3-train: 0000:03:00.0: requesting Gen3 target via RM SET_PCIE_SPEED(3
 cmp50hx-gen3-train: 0000:03:00.0: RM SET_PCIE_SPEED(3) rejected (link Gen2); root-port retrain will finish the transition
 cmp50hx-gen3-train: running fork policy/retrain helper with CMP50_PCIE_GEN=3
 cmp50hx-gen3-train: 0000:03:00.0: PASS, link at 8.0 GT/s PCIe (upstream Gen3 x16, target TLS=3)
-cmp50hx-gen3-train: PASS_GEN3_TRAINED: all 3 CMP 50HX cards at Gen3 x16
+cmp50hx-gen3-train: PASS_GEN3_TRAINED: all 3 CMP 50HX cards at Gen3
 cmp50hx-gen3-train: llama-server.service active; http://127.0.0.1:8080/health -> 200
 ```
 

@@ -305,7 +305,7 @@ int main(int argc, char **argv)
             info_only = 1;
         } else {
             fprintf(stderr,
-                    "usage: %s [--bdf DDDD:BB:SS.F] [--speed 1..5] [--info]\n",
+                    "usage: %s [--bdf DDDD:BB:SS.F] [--speed 1..3] [--info]\n",
                     argv[0]);
             return 2;
         }
@@ -325,12 +325,22 @@ int main(int argc, char **argv)
             return 2;
         for (tok = strtok_r(copy, ",", &save); tok != NULL;
              tok = strtok_r(NULL, ",", &save)) {
+            char *end = NULL;
+            unsigned long value;
             if (speed_count >= sizeof(speeds) / sizeof(speeds[0])) {
                 fprintf(stderr, "too many speeds\n");
                 free(copy);
                 return 2;
             }
-            speeds[speed_count++] = (uint32_t)strtoul(tok, NULL, 0);
+            errno = 0;
+            value = strtoul(tok, &end, 0);
+            if (errno != 0 || end == tok || *end != '\0' ||
+                value < 1UL || value > 3UL) {
+                fprintf(stderr, "invalid speed '%s' (expected 1..3)\n", tok);
+                free(copy);
+                return 2;
+            }
+            speeds[speed_count++] = (uint32_t)value;
         }
         free(copy);
         if (speed_count == 0)
