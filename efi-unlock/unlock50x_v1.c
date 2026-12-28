@@ -721,7 +721,11 @@ mmio_read32(UINTN offset)
 static void u40x_vbios_dump(void) {
     /* v65: fs via LoadedImage->DeviceHandle (LocateHandleBuffer hangs on this
      * board — same as u40x_open_log); read via gBar0Base AFTER BAR enable.
-     * NVIDIA PROM/vBIOS window: try BAR0+0x11000 (legacy), verify 55aa. */
+     * NVIDIA PROM/vBIOS window is at BAR0+0x300000 (NV_PROM aperture;
+     * IFR header "NVGI" first on Turing, PCI image follows at the IFR
+     * offset). mmio_read32() already adds gBar0Base — passing an
+     * absolute address here double-adds the base (the old 0x11000 dump
+     * came back all zeros for exactly that reason). */
     EFI_LOADED_IMAGE_PROTOCOL *li = NULL;
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs = NULL;
     EFI_FILE_PROTOCOL *root = NULL, *f = NULL;
@@ -743,12 +747,13 @@ static void u40x_vbios_dump(void) {
                     EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ |
                     EFI_FILE_MODE_WRITE, 0);
     if (EFI_ERROR(st) || !f) { Print(L"[vbios] open fail %r\n", st); uefi_call_wrapper(root->Close, 1, root); return; }
-    base = gBar0Base ? gBar0Base : 0xF6000000U;
-    Print(L"[vbios] dump 1MB from BAR0+0x11000 (bar=0x%x)...\n", base);
+    base = (UINT32)gBar0Base;
+    Print(L"[vbios] dump 1MB from BAR0+0x300000 (bar=0x%x)...\n", base);
     for (i = 0; i < sizeof(rom); i += 4)
-        *(UINT32*)(rom + i) = mmio_read32((base + 0x11000U + (UINT32)i) & 0xFFFFFFFFU);
-    Print(L"[vbios] head=%02x%02x%02x%02x (55aa=PCI-ROM ok)\n",
-          rom[0], rom[1], rom[2], rom[3]);
+        *(UINT32*)(rom + i) = mmio_read32(0x300000U + (UINT32)i);
+    Print(L"[vbios] head=%02x%02x%02x%02x %02x%02x%02x%02x "
+          L"(NVGI=IFR hdr, 55aa later=PCI image)\n",
+          rom[0], rom[1], rom[2], rom[3], rom[4], rom[5], rom[6], rom[7]);
     uefi_call_wrapper(f->Write, 3, f, &wrote, rom);
     uefi_call_wrapper(f->Flush, 1, f);
     uefi_call_wrapper(f->Close, 1, f);
@@ -4589,6 +4594,277 @@ u40x_gen3_fuse_clear(void)
     mmio_write32(0x210E0, 0xFFFFFF8FUL); /* close DEBUGCTRL_PLM */
 }
 
+/* ===== Display probe (opt-in, experimental) =====
+ * Phase-2 go/no-go for a TU102 display-output unlock, modelled on the
+ * CMP 40HX method (Cyridd/cmpunlocker v3.2.x display stage, adapted from
+ * cat3399/cmp40hx-display-unlock) and physicsdolphin/nv-uefi-unlocker's
+ * Turing gate list. Runs only with the `dispprobe` / `dispsnap` load
+ * options and must run AFTER u40x_gen3_fuse_clear() (which leaves
+ * EN_SW_OVERRIDE=1 and would otherwise restore our shadows).
+ *
+ * `dispsnap`  - read-only snapshot of the fuse/PDISP state, no writes.
+ * `dispprobe` - snapshot + volatile shadow clear + PDISP pulse. Needs
+ *               the display-gates payload (build.sh --display) that opens
+ *               the FLOORSWEEP/PMGR gates; without it every gate reads
+ *               closed and the probe degrades to snapshot-only.
+ *
+ * Invariants: FUSE_WDATA (0x2100C) stays 0, CMD_WRITE is never issued,
+ * every touched register is restored on failure, all display gates are
+ * closed again on exit. Addresses: the STATUS pair and the PDISP FE
+ * block are TU102-published; the OPT/CTRL shadow offsets are the common
+ * Turing layout (TU106-proven, ssdiag Turing table) used with readback
+ * verification + restore, so a TU102 mismatch degrades to a logged
+ * NO-GO instead of a silent wrong write. */
+static void
+u40x_display_snapshot(const CHAR16 *Tag)
+{
+    Print(L"[dispprobe] %s status=%08x/%08x opt=%08x/%08x/%08x/%08x/%08x "
+          L"ctrl=%08x/%08x\n", Tag,
+          mmio_read32(0x21C04), mmio_read32(0x21C08),
+          mmio_read32(0x215D8), mmio_read32(0x2124C), mmio_read32(0x2137C),
+          mmio_read32(0x21418), mmio_read32(0x21318),
+          mmio_read32(0x21804), mmio_read32(0x21808));
+    Print(L"[dispprobe] %s gates fs=%08x e5c4=%08x e2b0=%08x e2b4=%08x "
+          L"en=%08x wdata=%08x pmc=%08x fuse1373a0=%08x\n", Tag,
+          mmio_read32(0x210DC), mmio_read32(0xE5C4), mmio_read32(0xE2B0),
+          mmio_read32(0xE2B4), mmio_read32(0x21040), mmio_read32(0x2100C),
+          mmio_read32(0x200), mmio_read32(0x1373A0));
+    Print(L"[dispprobe] %s pdisp classes=%08x ipver=%08x hwcap=%08x/%08x "
+          L"swcap=%08x uphyplm=%08x sorcap=%08x/%08x/%08x/%08x\n", Tag,
+          mmio_read32(0x610000), mmio_read32(0x610018),
+          mmio_read32(0x610060), mmio_read32(0x610064),
+          mmio_read32(0x640000), mmio_read32(0x611744),
+          mmio_read32(0x61C000), mmio_read32(0x61C800),
+          mmio_read32(0x61D000), mmio_read32(0x61D800));
+}
+
+static void
+u40x_display_close_gates(void)
+{
+    mmio_write32(0x210DC, 0xFFFFFF8FUL); /* FLOORSWEEP_PLM */
+    mmio_write32(0x0E5C4, 0xFFFFFFCFUL); /* PMGR_E5C4_PLM */
+    mmio_write32(0x0E2B0, 0xFFFFFFCCUL); /* PMGR_E2B0_PLM */
+    mmio_write32(0x0E2B4, 0xFFFFFFCFUL); /* PMGR_E2B4_PLM */
+    Print(L"[dispprobe] gates closed fs=%08x e5c4=%08x e2b0=%08x e2b4=%08x "
+          L"wdata=%08x\n",
+          mmio_read32(0x210DC), mmio_read32(0xE5C4), mmio_read32(0xE2B0),
+          mmio_read32(0xE2B4), mmio_read32(0x2100C));
+}
+
+static void
+u40x_disp_rmw(UINT32 Off, UINT32 Mask, UINT32 Val)
+{
+    mmio_write32(Off, (mmio_read32(Off) & Mask) | Val);
+}
+
+/* Display-init replay ported from the retail PG150-C03 (MSI RTX 2080 Ti)
+ * DEVINIT subroutines that the CMP 50HX DEVINIT lacks: the DispPLL/clock
+ * init sub (donor 0x75e0, incl. the SW_SYS_CAP mirror), the PMGR 0x118e00
+ * sequence head (donor 0xdbf3), and the UPHY calibration sub (donor
+ * 0x76d4, 66-word group + commit). Verified by diffing the envytools
+ * nvbios disassembly of donor vs stock CMP DEVINIT (docs/research/
+ * CMP50_DISPLAY_UNLOCK.md). The IO/ZM_CR script-VM ops are skipped;
+ * TIME delays become generous Stalls. */
+static void
+u40x_display_init_replay(void)
+{
+    static const UINT32 uphy_seq[66] = {
+        0x80030000UL, 0x80040000UL, 0x8005100cUL, 0x8006000aUL,
+        0x8007000fUL, 0x80080030UL, 0x80092001UL, 0x800a182bUL,
+        0x800b1829UL, 0x800d6454UL, 0x800e6454UL, 0x80240710UL,
+        0x80250710UL, 0x80260710UL, 0x8101000fUL, 0x81060301UL,
+        0x81070101UL, 0x81080112UL, 0x810a2215UL, 0x810b2215UL,
+        0x810c2222UL, 0x810d2222UL, 0x81208000UL, 0x81370022UL,
+        0x81380022UL, 0x814a2001UL, 0x814b3001UL, 0x81670633UL,
+        0x816800b7UL, 0x81e40120UL, 0x81e50120UL, 0x81e80002UL,
+        0x81e90002UL, 0x82030000UL, 0x82040000UL, 0x82051014UL,
+        0x82061014UL, 0x82071014UL, 0x82080031UL, 0x820920c1UL,
+        0x820a1841UL, 0x820b182bUL, 0x820d6454UL, 0x820e6454UL,
+        0x82240620UL, 0x82250620UL, 0x82260620UL, 0x8301000fUL,
+        0x83060133UL, 0x83070130UL, 0x830a2207UL, 0x830b2214UL,
+        0x830c2221UL, 0x830d2232UL, 0x830e2400UL, 0x83208000UL,
+        0x83370022UL, 0x83380022UL, 0x834a2001UL, 0x834b2001UL,
+        0x83670633UL, 0x836800b7UL, 0x83e40120UL, 0x83e50120UL,
+        0x83e80002UL, 0x83e90002UL,
+    };
+    UINT32 uphy_sec_orig;
+    INT32 i, poll;
+
+    /* DispPLL + display clock init (donor sub 0x75e0). */
+    mmio_write32(0x137270, 0x8710000eUL);
+    u40x_disp_rmw(0x137180, 0xdffffefcUL, 0x20000003UL);
+    for (i = 0; i < 4; i++)
+        mmio_write32(0xE9C0 + i * 4, 0x87100000UL);
+    for (i = 0; i < 4; i++)
+        mmio_write32(0xE900 + i * 4, 0x20000000UL);
+    mmio_write32(0xEBC4, 0x87100000UL);
+    for (i = 0; i < 4; i++)
+        mmio_write32(0xE940 + i * 4, 0x20000000UL);
+    mmio_write32(0xE9A0, 0x20000000UL);
+    mmio_write32(0xEAC4, 0x87100001UL);
+    mmio_write32(0xEAC0, 0x20000000UL);
+    u40x_disp_rmw(0xEB80, 0xfffffffcUL, 0);
+    uefi_call_wrapper(BS->Stall, 1, 5000);
+    mmio_write32(0xEB90, 0xf0000000UL);
+    u40x_disp_rmw(0xEB8C, 0xfffff4ffUL, 0x900UL);
+    mmio_write32(0xEB84, 0x00012801UL);
+    mmio_write32(0xEB98, 0x00000608UL);
+    u40x_disp_rmw(0xEB80, 0xffffffeeUL, 0x11UL);
+    uefi_call_wrapper(BS->Stall, 1, 64000);
+    u40x_disp_rmw(0xEB80, 0xfffffff7UL, 0);
+    u40x_disp_rmw(0xE8C0, 0xffffffefUL, 0x10UL);
+    for (poll = 0; poll < 200000; poll++) {
+        if (mmio_read32(0xE8D0) & 0x10UL)
+            break;
+        uefi_call_wrapper(BS->Stall, 1, 10);
+    }
+    Print(L"[dispprobe] disppll poll %s (0xe8d0=0x%08x)\n",
+          poll < 200000 ? L"LOCKED" : L"TIMEOUT", mmio_read32(0xE8D0));
+    mmio_write32(0x640000, mmio_read32(0x610060)); /* SW_SYS_CAP mirror */
+    Print(L"[dispprobe] swcap mirrored 0x640000=0x%08x\n",
+          mmio_read32(0x640000));
+
+    /* PMGR display sequence head (donor sub 0xdbf3; only these five
+     * values differ from what CMP DEVINIT already writes). */
+    mmio_write32(0x118E00, 0xCEUL);
+    mmio_write32(0x118E08, 0xDBUL);
+    mmio_write32(0x118E0C, 0xD1UL);
+    mmio_write32(0x118E10, 0xD2UL);
+    mmio_write32(0x118E14, 0x58UL);
+
+    /* UPHY calibration (donor sub 0x76d4): temporarily clear the
+     * SEC_UPHY_WR_SECURE shadow so the UPHY PLM opens, restore after. */
+    uphy_sec_orig = mmio_read32(0x211A4);
+    mmio_write32(0x211A4, 0);
+    uefi_call_wrapper(BS->Stall, 1, 1000);
+    Print(L"[dispprobe] uphy sec shadow orig=0x%08x plm=0x%08x\n",
+          uphy_sec_orig, mmio_read32(0x611744));
+    if (mmio_read32(0x611744) == 0x8fUL) {
+        Print(L"[dispprobe] uphy SKIP sec-plm still closed (0x8f)\n");
+    } else {
+        u40x_disp_rmw(0x61171C, 0xffffff80UL, 0x7fUL);
+        mmio_write32(0x61C080, 0);
+        mmio_write32(0x61C084, 0);
+        mmio_write32(0x61C880, 0);
+        mmio_write32(0x61C884, 0);
+        u40x_disp_rmw(0x611750, 0x1fffffffUL, 0x20000000UL);
+        for (i = 0; i < 66; i++)
+            mmio_write32(0x611750, uphy_seq[i]);
+        u40x_disp_rmw(0x611750, 0x1fffffffUL, 0x40000000UL);
+        Print(L"[dispprobe] uphy seq done ctl=0x%08x secdata=0x%08x\n",
+              mmio_read32(0x61171C), mmio_read32(0x611750));
+    }
+    mmio_write32(0x211A4, uphy_sec_orig);
+    Print(L"[dispprobe] uphy sec restored=0x%08x plm=0x%08x\n",
+          mmio_read32(0x211A4), mmio_read32(0x611744));
+}
+
+static void
+u40x_display_probe(BOOLEAN AttemptWrites)
+{
+    UINT32 sh_def, sh_dcp, sh_dis, sh_ctrl, sh_ctrlh;
+    UINT32 pm_e5c8, pm_e2e0, pm_e2e4, pm_118fbc, pmc = 0, classes;
+    BOOLEAN gatesOpen, ok;
+
+    u40x_display_snapshot(L"pre");
+    if (!AttemptWrites) {
+        Print(L"[dispprobe] RESULT SNAPSHOT_ONLY (no writes)\n");
+        return;
+    }
+    gatesOpen = (mmio_read32(0x210DC) == 0xFFFFFFFFUL) &&
+                (mmio_read32(0x0E5C4) == 0xFFFFFFFFUL) &&
+                (mmio_read32(0x0E2B0) == 0xFFFFFFFFUL) &&
+                (mmio_read32(0x0E2B4) == 0xFFFFFFFFUL);
+    if (!gatesOpen || mmio_read32(0x21040) != 1 ||
+        mmio_read32(0x2100C) != 0) {
+        Print(L"[dispprobe] RESULT SKIP gates-open=%d en=%08x wdata=%08x "
+              L"(need --display payload build + gen3 stage)\n",
+              gatesOpen ? 1 : 0, mmio_read32(0x21040), mmio_read32(0x2100C));
+        return;
+    }
+    sh_def = mmio_read32(0x215D8);
+    sh_dcp = mmio_read32(0x2124C);
+    sh_dis = mmio_read32(0x2137C);
+    sh_ctrl = mmio_read32(0x21804);
+    sh_ctrlh = mmio_read32(0x21808);
+    pm_e5c8 = mmio_read32(0xE5C8);
+    pm_e2e0 = mmio_read32(0xE2E0);
+    pm_e2e4 = mmio_read32(0xE2E4);
+    pm_118fbc = mmio_read32(0x118FBC);
+    pmc = mmio_read32(0x200);
+
+    /* Clear the display floorsweep shadows (volatile; readback-verified,
+     * and the STATUS mirror must follow within the same check). */
+    mmio_write32(0x215D8, 0); /* OPT_DISPLAY_DEFECTIVE */
+    mmio_write32(0x2124C, 0); /* OPT_DISPLAY_DISABLE_CP */
+    mmio_write32(0x2137C, 0); /* OPT_DISPLAY_DISABLE */
+    mmio_write32(0x21804, 0); /* CTRL_OPT_DISPLAY */
+    mmio_write32(0x21808, 0); /* CTRL_OPT_DISP_HEAD */
+    uefi_call_wrapper(BS->Stall, 1, 1000);
+    ok = (mmio_read32(0x215D8) == 0) && (mmio_read32(0x2124C) == 0) &&
+         (mmio_read32(0x2137C) == 0) && (mmio_read32(0x21804) == 0) &&
+         (mmio_read32(0x21C04) == 0);
+    Print(L"[dispprobe] shadows %s status=%08x/%08x\n",
+          ok ? L"CLEARED" : L"NOT-EFFECTIVE", mmio_read32(0x21C04),
+          mmio_read32(0x21C08));
+    if (!ok)
+        goto restore;
+
+    /* PMGR devinit writes the mining DEVINIT skips (TU106-proven set,
+     * readback-verified; restore on any mismatch). */
+    mmio_write32(0xE5C8, 1);
+    mmio_write32(0xE2E0, 0xFFFFFFFFUL);
+    mmio_write32(0xE2E4, 0xFFFFFFFFUL);
+    mmio_write32(0x118FBC, 0);
+    uefi_call_wrapper(BS->Stall, 1, 1000);
+    ok = (mmio_read32(0xE5C8) == 1) &&
+         (mmio_read32(0xE2E0) == 0xFFFFFFFFUL) &&
+         (mmio_read32(0xE2E4) == 0xFFFFFFFFUL) &&
+         (mmio_read32(0x118FBC) == 0);
+    Print(L"[dispprobe] pmgr-devinit %s e5c8=%08x e2e0=%08x e2e4=%08x "
+          L"118fbc=%08x\n",
+          ok ? L"PASS" : L"FAIL", mmio_read32(0xE5C8), mmio_read32(0xE2E0),
+          mmio_read32(0xE2E4), mmio_read32(0x118FBC));
+    if (!ok)
+        goto restore;
+
+    /* Pulse NV_PMC_ENABLE.PDISP (bit 30). */
+    mmio_write32(0x200, pmc & ~0x40000000UL);
+    uefi_call_wrapper(BS->Stall, 1, 2000);
+    mmio_write32(0x200, pmc | 0x40000000UL);
+    uefi_call_wrapper(BS->Stall, 1, 10000);
+    classes = mmio_read32(0x610000);
+    u40x_display_snapshot(L"post-pulse");
+    if ((classes >> 16) == 0xC570UL && mmio_read32(0x2100C) == 0) {
+        u40x_display_init_replay();
+        u40x_display_snapshot(L"post-init");
+        Print(L"[dispprobe] RESULT READY pdisp-alive classes=%08x "
+              L"hwcap=%08x/%08x wdata=%08x (shadows stay cleared this "
+              L"boot; gates closed)\n",
+              classes, mmio_read32(0x610060), mmio_read32(0x610064),
+              mmio_read32(0x2100C));
+        u40x_display_close_gates();
+        return;
+    }
+    Print(L"[dispprobe] RESULT NO-GO pdisp-dead classes=%08x (restoring)\n",
+          classes);
+
+restore:
+    mmio_write32(0x215D8, sh_def);
+    mmio_write32(0x2124C, sh_dcp);
+    mmio_write32(0x2137C, sh_dis);
+    mmio_write32(0x21804, sh_ctrl);
+    mmio_write32(0x21808, sh_ctrlh);
+    mmio_write32(0xE5C8, pm_e5c8);
+    mmio_write32(0xE2E0, pm_e2e0);
+    mmio_write32(0xE2E4, pm_e2e4);
+    mmio_write32(0x118FBC, pm_118fbc);
+    mmio_write32(0x200, pmc);
+    Print(L"[dispprobe] restored status=%08x wdata=%08x\n",
+          mmio_read32(0x21C04), mmio_read32(0x2100C));
+    u40x_display_close_gates();
+}
+
 /* ===== v55 主entry（DIRECT_SEC2，40HX） ===== */
 EFI_STATUS
 efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
@@ -4866,6 +5142,22 @@ efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
      * Gen2 on hardware). Failure is logged only; boot continues. */
     if (!u40x_has_load_option(ImageHandle, L"nogen3"))
         u40x_gen3_fuse_clear();
+    /* Display probe (opt-in `dispprobe`/`dispsnap`; see u40x_display_probe).
+     * Must run after the Gen3 fuse clear, which leaves EN_SW_OVERRIDE=1. */
+    if (u40x_has_load_option(ImageHandle, L"dispprobe"))
+        u40x_display_probe(TRUE);
+    else if (u40x_has_load_option(ImageHandle, L"dispsnap"))
+        u40x_display_probe(FALSE);
+#if defined(DISPLAY_PROBE_DEFAULT)
+    /* Test builds (build.sh --display-write): bcdedit firmware entries
+     * cannot carry LoadOptions, so the dedicated test binary defaults
+     * to the write attempt instead of needing a token. */
+    else
+        u40x_display_probe(TRUE);
+#elif defined(DISPLAY_SNAP_DEFAULT)
+    else
+        u40x_display_probe(FALSE);
+#endif
     /* v89: SEC2 Sanitize（cyridd kgspCmp40SanitizeSec2AfterExploit 简版——
      * unlock后 SEC2 回冷态：engine reset + MB 清——verify黑屏=非冷态，sanitize 解） */
     Print(L"[40HX v89] SEC2 sanitize (engine reset + MB clear)...\n");

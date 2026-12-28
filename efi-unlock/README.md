@@ -63,6 +63,7 @@ INT32, and memory bandwidth are not clamped).
 | 16 GiB BAR1 ReBAR | no | patch 03 |
 | PCIe Gen2 x4 | no — OS-side only (issue #25) | patch 04 / OS-side tooling |
 | PCIe Gen3 gates + fuse trio | **yes** — payload opens DEBUGCTRL_PLM/XP3G and the EFI clears the Gen3-disable fuse shadows pre-OS (`[gen3gates]`/`[gen3fuse]` log lines; opt out with the `nogen3` load option) | also in patch 01 |
+| Display-output probe (experimental) | opt-in only: `build.sh --display` (snapshot-only default) / `--display-write` (attempt default) embed the 6-gate display payload; load options `dispsnap` (read-only) / `dispprobe` (shadow clear + PDISP pulse + DispPLL/UPHY replay, fully restored on failure). PDISP revival is hardware-proven; see [`../docs/research/CMP50_DISPLAY_UNLOCK.md`](../docs/research/CMP50_DISPLAY_UNLOCK.md) | no |
 | Idle-power governor | no | separate tools |
 
 **Gen2 is never attempted pre-OS** (removed in v1.1.8, issue #25): the

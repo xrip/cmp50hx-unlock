@@ -9,6 +9,25 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# --display: experimental display-probe build. Embeds the 6-gate display
+# payload (patch_v67_display_gates.py) instead of the Gen3-only payload
+# and writes 50HXUNLK_DISPLAY.EFI. bcdedit firmware entries cannot carry
+# LoadOptions, so test builds default the probe at compile time:
+# --display = snapshot-only (DISPLAY_SNAP_DEFAULT, zero writes),
+# --display-write = write attempt (DISPLAY_PROBE_DEFAULT). Load-option
+# tokens `dispprobe`/`dispsnap` still override. Default build unchanged.
+DISPLAY_BUILD=0
+DISPLAY_DEF=""
+DISPLAY_OUT=50HXUNLK_DISPLAY.EFI
+if [ "${1:-}" = "--display" ]; then
+    DISPLAY_BUILD=1
+    DISPLAY_DEF="-DDISPLAY_SNAP_DEFAULT"
+elif [ "${1:-}" = "--display-write" ]; then
+    DISPLAY_BUILD=1
+    DISPLAY_DEF="-DDISPLAY_PROBE_DEFAULT"
+    DISPLAY_OUT=50HXUNLK_DISPLAY_WRITE.EFI
+fi
+
 EFI_INC="${EFI_INC:-/usr/include/efi}"
 EFI_LIB="${EFI_LIB:-/usr/lib}"
 
@@ -21,6 +40,9 @@ SRC=unlock50x_v1.c
 OBJ=unlock50x_v1.o
 OUT=unlock50x_v1.so
 EFIOUT=50HXUNLK.EFI
+if [ "$DISPLAY_BUILD" = 1 ]; then
+    EFIOUT="$DISPLAY_OUT"
+fi
 
 echo "=== 1. compile $SRC ==="
 gcc -c -O2 -fno-stack-protector -fpic -ffreestanding \
@@ -28,6 +50,7 @@ gcc -c -O2 -fno-stack-protector -fpic -ffreestanding \
     -fshort-wchar -mno-red-zone -maccumulate-outgoing-args \
     -fno-builtin -fno-strict-aliasing -Wno-unused-function \
     -I "$EFI_INC" -I "$EFI_INC/x86_64" \
+    $DISPLAY_DEF \
     -DGNU_EFI_USE_MS_ABI -DDIRECT_SEC2 -DRELEASE_BUILD -DVBIOS_DUMP \
     -o "$OBJ" "$SRC"
 
@@ -58,8 +81,16 @@ embed() {
 # the V67 chain (see patch_v67_gen3_gates.py). The generated file is a
 # build artifact in blobs/ (gitignored via .gitignore there if present;
 # never commit it over the stock v67_payload.bin).
-python3 patch_v67_gen3_gates.py blobs/v67_payload.bin blobs/v67_payload_gen3.bin
-embed v67_payload_gen3.bin    v67_payload_bin
+if [ "$DISPLAY_BUILD" = 1 ]; then
+    # Display-gates payload: Gen3 blocks + FLOORSWEEP_PLM + 3 PMGR gates
+    # (see patch_v67_display_gates.py). Experimental; used only by the
+    # opt-in `dispprobe` load option in unlock50x_v1.c.
+    python3 patch_v67_display_gates.py blobs/v67_payload.bin blobs/v67_payload_display.bin
+    embed v67_payload_display.bin v67_payload_bin
+else
+    python3 patch_v67_gen3_gates.py blobs/v67_payload.bin blobs/v67_payload_gen3.bin
+    embed v67_payload_gen3.bin    v67_payload_bin
+fi
 embed booter_ucode_dbg.bin    booter_ucode_dbg
 embed booter_ucode_prod.bin   booter_ucode_prod
 embed gsp_rm_boot_dbg.bin     gsp_rm_boot_dbg
