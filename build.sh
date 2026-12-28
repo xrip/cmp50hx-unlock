@@ -74,6 +74,7 @@ case "${card}" in
             07-turing-p2p.patch
             08-cmp50-driver-profiling.patch
             09-cmp50-mailbox-high-address.patch
+            10-cmp50-early-gen3-retrain.patch
         )
         ;;
     *)
@@ -169,6 +170,8 @@ grep -q 'CMP50_PCIE_DEBUGCTRL_PLM' \
 grep -q ': RETRAIN_PASS' \
     "${source_dir}/kernel-open/nvidia/nv.c"
 grep -q 'cmp50_pcie_gen3' \
+    "${source_dir}/kernel-open/nvidia/nv.c"
+grep -q 'EARLY_RETRAIN_DONE' \
     "${source_dir}/kernel-open/nvidia/nv.c"
 grep -q 'CMP50_PCIE_DIAG_V1' "${source_dir}/kernel-open/nvidia/nv.c"
 if grep -Eq '0x0008E1B[48C]U|0x008205(7C|80|20)U' "${patch_files[@]}"; then
