@@ -43,7 +43,7 @@ Gen2. PCIe Gen3 on Linux with driver `610.43.03` additionally requires the
 capability-retaining kernel patch from this branch, Gen3-capable root ports in
 BIOS, the Gen3 EFI payload, the Linux RM helper and a staged userspace
 trainer. The full procedure — BIOS settings, modprobe options, boot unit,
-verification and rollback — is in the [Linux PCIe Gen3 guide](docs/LINUX-GEN3.md)
+and verification — is in the [Linux PCIe Gen3 guide](docs/LINUX-GEN3.md)
 ([Russian](docs/LINUX-GEN3.RU.md)). It was validated on three CMP 50HX cards
 at `8.0 GT/s x16` over clean boots and an ordinary reboot.
 

@@ -22,11 +22,9 @@ The sequence was validated on a host with three CMP 50HX cards:
 | GPU 2 → upstream | `0000:82:00.0 → 0000:80:03.0` |
 | Final link | `8.0 GT/s PCIe x16` on both ends of all three links |
 | Tested EFI payload SHA-256 | `94a8c60097b4f24b143396b07797e2f5ce0f7bbe37d10e9c031c4fe721b2f4eb` |
-| Original EFI payload SHA-256 | `4d42434b7762f9c3039dea80653a4a3e0e9be1cc6f96db31497186df5150297d` |
 
-The final state was checked over a clean boot, an ordinary reboot without any
-maintenance command, and after a rollback-preparation test followed by a new
-Gen3 activation:
+The final state was checked over a clean boot and an ordinary reboot without
+any maintenance command:
 
 - all three GPU links and all three root-port links report `Speed 8GT/s (ok),
   Width x16 (ok)` and `EqualizationComplete+ EqualizationPhase1+`;
@@ -134,11 +132,9 @@ the old userspace Gen3 service before the NVIDIA driver is loaded: touching GPU
 BAR0 while the driver has not initialized the GPU causes AER and leaves
 GSP/RM in a state where Gen3 will not train.
 
-Back up the original canonical payload before replacing it, then install the
-Gen3 payload with the repository EFI installer:
+Install the Gen3 payload with the repository EFI installer:
 
 ```bash
-sudo cp -a /boot/efi/EFI/50HX/50HXUNLK.EFI /root/50HXUNLK.EFI.gen2-backup
 sudo bash efi-unlock/install-linux.sh
 ```
 
@@ -385,30 +381,6 @@ commands. Those commands are host-specific. The portable proof is the sysfs /
   userspace retrain. Conversely, a Gen2-only root port cannot be fixed from
   userspace.
 
-## Rollback
-
-To return to the Gen2 baseline:
-
-1. `sudo systemctl disable --now cmp50hx-gen3.service`.
-2. Re-enable the Gen2 service if your install has one:
-   `sudo systemctl enable --now cmp50hx-gen2.service`.
-3. Restore the original EFI payload from your backup to
-   `/boot/efi/EFI/50HX/50HXUNLK.EFI` (and keep the original `BootOrder` entry
-   pointing at it). Original payload SHA-256 on the tested host was
-   `4d42434b7762f9c3039dea80653a4a3e0e9be1cc6f96db31497186df5150297d`.
-4. Set `cmp50_pcie_gen3=0` and remove the Gen3-only registry options from
-   `/etc/modprobe.d/cmp50hx-unlock.conf` (keep your `cmp50_rebar_size`).
-5. Optionally remove `/usr/local/sbin/cmp50hx-gen3-train` and
-   `/usr/local/sbin/cmp50hx-rm-pcie`, run `systemctl daemon-reload`, `depmod -a`
-   and rebuild the initramfs.
-6. Reboot and verify `5.0 GT/s x16` on all cards and `llama-server` health.
-
-On the reference host, `cmp50hx-rollback-gen2 --no-reboot` restored the
-original canonical EFI and Gen2 unit state, and a following
-`activate-gen3 --reboot` returned to Gen3. A full rollback including reboot
-was not run on production; keep the EFI and modprobe backups from the
-installation steps so rollback is possible without relying on a wrapper.
-
 ## Files added by this change
 
 - `linux-gen3/cmp50hx-gen3-train` — staged trainer;
@@ -420,7 +392,6 @@ installation steps so rollback is possible without relying on a wrapper.
   change — kernel patch that preserves Gen3 capability through GSP boot
   (already in `early-gen3-retrain`).
 
-The test host's snapshot/rollback wrapper `cmp50hx-pcie` is intentionally not
-included: it is tied to that host's baseline and boot layout. The portable
-pieces required to activate Gen3 on Linux are in `linux-gen3/`; use the
-commands above for the equivalent EFI and rollback steps.
+The host-specific management wrapper `cmp50hx-pcie` is intentionally not
+included. The portable pieces required to activate Gen3 on Linux are in
+`linux-gen3/`.
