@@ -1,6 +1,6 @@
 # Руководство по разблокировке CMP 50HX 610.43.03
 
-[Инструкция для 20 ГБ](docs/20GB_RU.md) · [English 20 GB guide](docs/20GB.md)
+[Инструкция для 20 ГБ](docs/20GB_RU.md) · [English 20 GB guide](docs/20GB.md) · [Linux Gen3 (RU)](docs/LINUX-GEN3.RU.md) · [Linux Gen3 (EN)](docs/LINUX-GEN3.md)
 
 Этот репозиторий собирает и устанавливает патченные открытые модули ядра
 NVIDIA `610.43.03` для CMP 50HX (TU102). В руководстве описаны патчи
@@ -28,6 +28,17 @@ NVIDIA `610.43.03` для CMP 50HX (TU102). В руководстве описа
 
 Собрать оба архива локально: `make release` (нужны toolchain'ы Linux
 и Windows — см. `Makefile`).
+
+## Активация PCIe Gen3 в Linux
+
+Установка в одну команду и `cmp50hx-gen2.service` дают compute-unlock и Gen2.
+Для PCIe Gen3 в Linux с драйвером `610.43.03` дополнительно нужны патч
+драйвера из этой ветки, Gen3-способные root-порты в BIOS, Gen3 EFI-payload,
+Linux RM-хелпер и пошаговый userspace-тренер. Полная процедура — настройки
+BIOS, опции modprobe, загрузочный юнит, проверка и откат — в
+[руководстве по Gen3 в Linux](docs/LINUX-GEN3.RU.md)
+([English](docs/LINUX-GEN3.md)). Проверено на трёх CMP 50HX: `8.0 GT/s x16`
+после чистой загрузки и обычной перезагрузки.
 
 
 
@@ -589,16 +600,25 @@ Gen3-capability, проверено на железе 2026-12-27: с устан�
 `cmp50_pcie_gen3=0` (или `CMP50_PCIE_GEN=2` для загрузочного сервиса
 `cmp50hx-gen2`, реализующего ту же последовательность) — прежний проверенный
 Gen2-only режим. Живой результат проверяется по `lspci -s <BDF> -vv | grep
-LnkSta` (8GT/s) и строке `CMP50_GEN3: RETRAIN_PASS` в dmesg.
+LnkSta` (8GT/s); строка `CMP50_GEN3: RETRAIN_PASS` в dmesg появляется, когда
+штатный retrain драйвера срабатывает успешно.
 
 Windows реализует ту же последовательность (EFI-payload открывает гейты
 DEBUGCTRL_PLM/XP3G и снимает fuse-трио до загрузки ОС; установщик применяет
 Gen3-политику с битом31, ставит `RMPcieLinkSpeed=5` и тренирует через RM
-`SET_PCIE_SPEED` в форсированном P8 — обычные retrain-пульсы Gen3 на TU102 не
-тренируют). Проверено на живом железе (Windows, драйвер 616.92): `GEN3
+`SET_PCIE_SPEED` в форсированном P8 — обычные retrain-пульсы без RM priming
+Gen3 на TU102 не тренируют). Проверено на живом железе (Windows, драйвер 616.92): `GEN3
 ACHIEVED`, LNKSTA Gen3 x16, pinned H2D/D2H 11.1/10.1 GB/s (Gen1-база 3.3 GB/s).
 Тренировка на 8 GT/s по-прежнему зависит от целостности сигнала слота/райзера
 на конкретном хосте.
+
+В Linux используются те же policy и EFI-подготовка, но GSP-RM `610.43.03`
+всё ещё откатывается на Gen2 при штатном retrain драйвера. Проверенный
+Linux-маршрут форсирует P8, взводит Gen3-цель через RM
+`SET_PCIE_SPEED(2)`/`SET_PCIE_SPEED(3)`, а затем запускает policy/upstream
+retrain форка. Полная последовательность, подводные камни и строки проверки —
+в [руководстве по Gen3 в Linux](docs/LINUX-GEN3.RU.md) и его
+[английской версии](docs/LINUX-GEN3.md).
 
 ### Доказательство IDA и результат на карте
 

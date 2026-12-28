@@ -1,4 +1,4 @@
-Русская версия: [README.RU.md](README.RU.md) · [20 GB guide](docs/20GB.md) · [20 GB guide (RU)](docs/20GB_RU.md)
+Русская версия: [README.RU.md](README.RU.md) · [20 GB guide](docs/20GB.md) · [20 GB guide (RU)](docs/20GB_RU.md) · [Linux Gen3 guide](docs/LINUX-GEN3.md) · [Linux Gen3 guide (RU)](docs/LINUX-GEN3.RU.md)
 
 # CMP 50HX 610.43.03 unlock guide
 
@@ -35,6 +35,17 @@ AGESA-unsafe RootBridgeIo paths. The compute unlock still
 runs to completion. Gen2 is never attempted pre-OS on any host (issue
 #25); the OS brings it up via the Windows BYOVD logon task
 or the Linux `cmp50hx-gen2.service`.
+
+## Linux PCIe Gen3 activation
+
+The one-click flow and `cmp50hx-gen2.service` cover the compute unlock and
+Gen2. PCIe Gen3 on Linux with driver `610.43.03` additionally requires the
+capability-retaining kernel patch from this branch, Gen3-capable root ports in
+BIOS, the Gen3 EFI payload, the Linux RM helper and a staged userspace
+trainer. The full procedure — BIOS settings, modprobe options, boot unit,
+verification and rollback — is in the [Linux PCIe Gen3 guide](docs/LINUX-GEN3.md)
+([Russian](docs/LINUX-GEN3.RU.md)). It was validated on three CMP 50HX cards
+at `8.0 GT/s x16` over clean boots and an ordinary reboot.
 
 To build the bundles yourself: `make release` (Linux + Windows
 toolchain needed — see `Makefile`). CI ships them automatically: GitHub
@@ -632,16 +643,25 @@ card adopts only Gen2 or the 8 GT/s training fails, it logs
 `cmp50_pcie_gen3=0` (or `CMP50_PCIE_GEN=2` for the `cmp50hx-gen2` boot
 service, which implements the same sequence) for the proven Gen2-only
 behaviour. Confirm the live result with `lspci -s <BDF> -vv | grep LnkSta`
-(8GT/s) and the `CMP50_GEN3: RETRAIN_PASS` dmesg line.
+(8GT/s); the driver log also has `CMP50_GEN3: RETRAIN_PASS` when its own
+retrain succeeds.
 
 Windows implements the same sequence (EFI payload opens the
 DEBUGCTRL_PLM/XP3G gates and clears the fuse trio pre-OS; the installer
 applies the Gen3 policy including `PRIV_MISC_1` bit31, sets
 `RMPcieLinkSpeed=5`, and trains via RM `SET_PCIE_SPEED` in forced P8 —
-plain retrain pulses do not train Gen3 on TU102). Verified live on
+retrain pulses without the RM priming step do not train Gen3 on TU102). Verified live on
 Windows (driver 616.92): `GEN3 ACHIEVED`, LNKSTA Gen3 x16, pinned
 H2D/D2H 11.1/10.1 GB/s (Gen1 baseline 3.3 GB/s). Training still depends
 on slot/riser signal integrity at 8 GT/s per host.
+
+Linux uses the same policy and EFI preparation, but GSP-RM `610.43.03` still
+falls back to Gen2 when the driver's own retrain runs. The tested Linux route
+forces P8, primes the Gen3 target with RM `SET_PCIE_SPEED(2)`/`SET_PCIE_SPEED(3)`
+and then runs the fork policy/upstream retrain. See the
+[Linux PCIe Gen3 guide](docs/LINUX-GEN3.md) and the Russian
+[version](docs/LINUX-GEN3.RU.md) for the complete sequence, pitfalls and
+verification lines.
 
 ### IDA proof and live result
 
