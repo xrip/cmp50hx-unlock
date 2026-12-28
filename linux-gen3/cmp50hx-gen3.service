@@ -1,6 +1,6 @@
 [Unit]
 Description=CMP 50HX PCIe Gen3 staged training (RM Gen2 + policy/root retrain)
-Documentation=https://github.com/REXDEVRU/cmp50hx-unlock/blob/early-gen3-retrain/docs/LINUX-GEN3.md
+Documentation=https://github.com/REXDEVRU/cmp50hx-unlock/blob/master/docs/LINUX-GEN3.md
 After=cmp-idle-governor.service
 Wants=cmp-idle-governor.service
 

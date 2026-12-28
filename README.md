@@ -40,7 +40,7 @@ or the Linux `cmp50hx-gen2.service`.
 
 The one-click flow and `cmp50hx-gen2.service` cover the compute unlock and
 Gen2. PCIe Gen3 on Linux with driver `610.43.03` additionally requires the
-capability-retaining kernel patch from this branch, Gen3-capable root ports in
+capability-retaining kernel patch from this repository, Gen3-capable root ports in
 BIOS, the Gen3 EFI payload, the Linux RM helper and a staged userspace
 trainer. The full procedure — BIOS settings, modprobe options, boot unit,
 and verification — is in the [Linux PCIe Gen3 guide](docs/LINUX-GEN3.md)

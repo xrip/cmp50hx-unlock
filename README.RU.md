@@ -33,7 +33,7 @@ NVIDIA `610.43.03` для CMP 50HX (TU102). В руководстве описа
 
 Установка в одну команду и `cmp50hx-gen2.service` дают compute-unlock и Gen2.
 Для PCIe Gen3 в Linux с драйвером `610.43.03` дополнительно нужны патч
-драйвера из этой ветки, Gen3-способные root-порты в BIOS, Gen3 EFI-payload,
+драйвера из этого репозитория, Gen3-способные root-порты в BIOS, Gen3 EFI-payload,
 Linux RM-хелпер и пошаговый userspace-тренер. Полная процедура — настройки
 BIOS, опции modprobe, загрузочный юнит и проверка — в
 [руководстве по Gen3 в Linux](docs/LINUX-GEN3.RU.md)

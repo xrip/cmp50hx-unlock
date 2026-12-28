@@ -15,7 +15,7 @@ The sequence was validated on a host with three CMP 50HX cards:
 | Item | Tested value |
 |---|---|
 | Kernel | `6.8.0-136-generic` |
-| Driver | NVIDIA open modules `610.43.03`, branch `early-gen3-retrain` |
+| Driver | NVIDIA open modules `610.43.03` from this repository |
 | Tested artifact | `610.43.03-6.8.0-136-generic-ca0e18d109eb` |
 | GPU 0 → upstream | `0000:03:00.0 → 0000:00:03.0` |
 | GPU 1 → upstream | `0000:81:00.0 → 0000:80:02.0` |
@@ -148,7 +148,7 @@ in firmware `db`; otherwise firmware will refuse the payload.
 
 ### 3. Patched kernel modules
 
-The branch `early-gen3-retrain` includes patch 10 and adds it to `build.sh`.
+This repository includes patch 10 and adds it to `build.sh`.
 Build the modules for the running kernel:
 
 ```bash
@@ -390,7 +390,7 @@ commands. Those commands are host-specific. The portable proof is the sysfs /
 - `docs/LINUX-GEN3.RU.md` — Russian guide;
 - `patches/cmp50hx/10-cmp50-early-gen3-retrain.patch` and the `build.sh`
   change — kernel patch that preserves Gen3 capability through GSP boot
-  (already in `early-gen3-retrain`).
+  (included in `master`).
 
 The host-specific management wrapper `cmp50hx-pcie` is intentionally not
 included. The portable pieces required to activate Gen3 on Linux are in
