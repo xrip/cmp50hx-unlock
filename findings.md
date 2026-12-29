@@ -1789,3 +1789,15 @@ The NVIDIA RM probe passed for all three cards. All nine v1 and eight v2 issue-r
 Cyridd's `cmp40_pcie_speed` helper was compiled from its source and tested on BDF `0000:03:00.0` with `NVreg_EnablePCIeGen3=1` and `RMPcieLinkSpeed=0x5`. `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED` with speed 2 returned success. The same command with speed 3 returned `NV_ERR_NOT_SUPPORTED` (`0x56`) after 15 retries. The link remained at Gen2 x16. The reported Linux Gen3 result in the Cyridd project uses a CMP 40HX with the proprietary `620.70.06` driver; it does not cover this CMP 50HX on `610.43.03`.
 
 The build logs, module and initramfs backups, boot logs, service logs, PCIe snapshots, and RM probe outputs are under `/home/xrip/tmp/cmp50-nvlight-linux-build-20261229/`.
+
+## EFI and NVIDIA 620.70.06 test on llm (2026-12-29)
+
+The host is UEFI booted with an ESP mounted at `/boot/efi` and Secure Boot disabled. The CMP50 EFI application built successfully with SHA-256 `7717f1d1e20e854184d71524182a1cf204f081c9b9c7fd00d3e2015d57ece0ec`. It ran from BootCurrent `0004`, reported `FUSE_PASS` with `FUSE_WDATA=0`, and completed the compute unlock. It does not flash motherboard firmware. The installer adds an EFI boot entry and puts it first in BootOrder. The first run selected the existing Ubuntu entry for BootNext. `install-linux.sh` now finds the new entry by label, and a repeat run correctly selected BootNext `0004`.
+
+The EFI application processed only BDF `0000:03:00.0`. This card is a 20 GiB model, but its WPR latch read `0x1ffffe00`, so the first EFI run selected 10 GiB geometry. The `fb=20g` override corrected this on a later 610.43.03 boot. The 620.70.06 test used the earlier 10 GiB EFI setting, so it does not validate full VRAM capacity on that card.
+
+With NVIDIA `620.70.06` stock open modules, BDF `0000:03:00.0` returned full-speed issue-rate values and 3584 GPU cores. BDFs `0000:04:00.0` and `0000:06:00.0` returned restricted issue-rate values. The existing EFI application therefore does not unlock all three cards in this host during one boot.
+
+The 620.70.06 modules and userland loaded all three cards. They reported `Device Max=1`, and `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED` at speed 3 returned `NV_ERR_NOT_SUPPORTED` (`0x56`) with `NVreg_EnablePCIeGen3=1` and `RMPcieLinkSpeed=0x5`. The one-card Gen3 policy helper raised BDF `0000:03:00.0`'s LnkCap to 8 GT/s, but the link stayed at 5 GT/s and the RM command still returned `0x56`.
+
+The host was restored to the backed-up `610.43.03` userland and modules. All three cards are visible, full-speed compute probe results remain available from the earlier run, and the links are stable at Gen2 x16, x16, and x1. The EFI entry remains first in BootOrder. The 620.70.06 package, module artifacts, rollback script, and runtime logs are under `/home/xrip/tmp/cmp50-driver-620.70.06/` and `/home/xrip/tmp/cmp50-efi-test/`.

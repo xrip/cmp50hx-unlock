@@ -155,8 +155,9 @@ remove_entry_quiet
 FB_ARGS=()
 if [[ $FB_20G -eq 1 ]]; then FB_ARGS=(-u "fb=20g"); fi
 NEWID="$(efibootmgr -c -d "$ESP_DISK" -p "$ESP_PARTNUM" \
-    -L "$ENTRY_LABEL" -l "\\$EFI_DIR\\$EFI_NAME" "${FB_ARGS[@]}" 2>/dev/null | \
-    sed -nE 's/^Boot([0-9A-F]{4})\*? .*/\1/p' | head -1)"
+    -L "$ENTRY_LABEL" -l "\\$EFI_DIR\\$EFI_NAME" "${FB_ARGS[@]}" \
+    >/dev/null 2>&1 && efibootmgr | \
+    sed -nE "s/^Boot([0-9A-F]{4})\\*? ${ENTRY_LABEL}[[:space:]].*/\\1/p" | tail -1)"
 [[ -n "$NEWID" ]] || die "efibootmgr failed to create the entry"
 
 # order: unlock first, then everything else in current order
