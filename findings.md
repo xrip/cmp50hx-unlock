@@ -1761,3 +1761,31 @@ Both live cards currently read `R[0x1404]=0x80`, `R[0x1410]=0x2000`, and `R[0x21
 Probe160 tried `0x21C38=0` on BDF03 while SEC2 RESET_PLM was open, but omitted the separate PGRAPH reconfiguration gate. It read back `1`, so that run did not test the gated path. Probe161 reused the three-write SEC2 sequence from the PTHERM test: `0x210D8=0xFF`, target write `0x21C38=0`, then `0x21040=1`, all before the stock owner release; it relocated and retained the native reader and cleanup tail. The precondition was met (`0x210D8=0xFFFFFF8F`, raw GPC0 mask `1`), but the post-write native read and host BAR0 read both still returned `1`. The strict guard refused BDF03 GSP startup. This shows the mask was not cleared at the post-write read point; it does not distinguish a write rejection from a later restore before readback.
 
 The host was returned to vendor NVIDIA 610.43.03 modules with exact SHA256 hashes: `nvidia.ko` `4ab5759bc3c314b92ab39267f77e837a6af81cd2fc3e3ea9ce73f7b98ad0d937`, UVM `0c23d098ff50e737b9d10e5a7af30a9cefc7d505c1fd41c08909ded8cf2924e9`. Final boot `050f9999-ab80-4a7f-9769-ef15495cd67c` has both GPUs idle, no current-boot Xid or RM-init errors, WoL `g`, and the baseline register state: GPC count 5, ring count 5, masks unchanged from baseline. A CUDA `%smid` census saw IDs 0..55 on each card across all three passes. Artifacts and exact research-module backups remain under `/home/xrip/tmp/cmp50-sec2-fuse-window-tpc-mask-20261010/deploy`.
+
+## EFI signing and Secure Boot
+
+The unlock EFI is launched directly by firmware, so Secure Boot checks its signer against UEFI `db`; MOK alone does not authorize this boot entry. A signature table confirms that an image is signed, but only firmware can confirm that the signer is trusted. Signing the EFI does not sign the patched Linux kernel modules, which need their own trusted signature.
+
+Evidence: [Cyridd/cmpunlocker Secure Boot guide](https://github.com/Cyridd/cmpunlocker/blob/main/windows/README.md#secure-boot) and this project's direct `efibootmgr` EFI entry.
+
+## Display output (TU102 CMP 50HX) — software path proven headless
+
+The CMP 50HX's PDISP block is fuse-disabled, not absent. The 6-gate Booter-ROP payload variant (`efi-unlock/build.sh --display-write`) opens FLOORSWEEP_PLM and PMGR gates. The EFI clears the display fuse shadows (`STATUS_OPT_DISPLAY` 0x21C04 -> 0), pulses `PMC_ENABLE.PDISP`, and replays the donor DispPLL/UPHY init. PDISP revives as `NVC570_DISPLAY` with 4 HEAD, 4 SOR, and 8 WINDOW. The Windows driver starts with a registry software-VBIOS override, and compute is unaffected. The override uses a donor PG150 DCB for one DP connector. It repoints BIT 'd' DP scripts and leaves the BIT 'U' TMDS pointer NULL because repointing it caused a POST_START failure.
+
+The test matrix, known-good configuration, PG150-C03 IFPD schematic inventory, board population list, and generator are in `docs/research/CMP50_DISPLAY_UNLOCK.md`, `docs/research/CMP50_BOARD_POPULATION.md`, and `efi-unlock-windows/display50/`. The board needs J1 and its support parts before a monitor test. Traces are present, but the parts are not populated.
+
+## Linux PCIe Gen3 test on llm (2026-12-29)
+
+The host ran kernel `7.2.9-cmp50hx` and driver `610.43.03`. It has 20 GiB CMP 50HX cards at BDFs `0000:03:00.0` and `0000:04:00.0`, plus a 10 GiB card at `0000:06:00.0`.
+
+The NVIDIA `610.43.03` `nvidia-drm` module does not compile against this kernel's DRM atomic API. The build passed when `NV_EXCLUDE_KERNEL_MODULES=nvidia-drm` selected the four supported modules. `build.sh` now applies that exclusion for this exact kernel release.
+
+With `cmp50_pcie_gen3=1`, the patched module reported Gen3 policy and adoption pass on all three cards. The active links remained at 2.5 GT/s. The kernel retrain logs reported Gen3 failures and Gen2 fallback. The boot service did not reach Gen2 during its first two minutes of retries.
+
+For the Gen2 control, the module parameter was set to `cmp50_pcie_gen3=0` and the service target was set to `CMP50_PCIE_GEN=2`. After reboot, all three links reached 5.0 GT/s. The link widths were x16, x16, and x1. The boot service reported PASS and completed.
+
+The NVIDIA RM probe passed for all three cards. All nine v1 and eight v2 issue-rate values were zero. RM reported 3584 GPU cores, 56 RT cores, and 448 tensor cores on each card. There were no Xid or RM initialization errors. The fork's `verify.py` rejected each report because it expects `CMP_SKU=1`; the RM query returned `CMP_SKU=0` on all three cards. Its other checks passed.
+
+Cyridd's `cmp40_pcie_speed` helper was compiled from its source and tested on BDF `0000:03:00.0` with `NVreg_EnablePCIeGen3=1` and `RMPcieLinkSpeed=0x5`. `NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED` with speed 2 returned success. The same command with speed 3 returned `NV_ERR_NOT_SUPPORTED` (`0x56`) after 15 retries. The link remained at Gen2 x16. The reported Linux Gen3 result in the Cyridd project uses a CMP 40HX with the proprietary `620.70.06` driver; it does not cover this CMP 50HX on `610.43.03`.
+
+The build logs, module and initramfs backups, boot logs, service logs, PCIe snapshots, and RM probe outputs are under `/home/xrip/tmp/cmp50-nvlight-linux-build-20261229/`.

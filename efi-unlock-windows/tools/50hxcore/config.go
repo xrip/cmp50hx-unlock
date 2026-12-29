@@ -63,6 +63,16 @@ func DriverStrategy() int {
 	return v
 }
 
+// PcieTargetGen returns the target PCIe generation for the unlock
+// (2 or 3). Default 3 (Gen3 with automatic Gen2 fallback, mirroring the
+// Linux module parameter cmp50_pcie_gen3=1 and the CMP 40HX Windows
+// installer); set PcieTargetGen=2 in HKLM\SOFTWARE\50HXUnlock (or uncheck
+// the GUI Gen3 checkbox) for the proven Gen2-only behaviour. CLI -gen3
+// persists 3, -gen2only persists 2.
+func PcieTargetGen() uint32 {
+	return uint32(configIntClamped("PcieTargetGen", 3, 2, 3))
+}
+
 // Gen2RetryPolicy returns the failure-retry count and the interval (minutes).
 // Default: 3 retries / 1 minute (since v3.0.1 the default interval is 1 minute).
 func Gen2RetryPolicy() (count, intervalMin int) {

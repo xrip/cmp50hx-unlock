@@ -1,5 +1,5 @@
 [Unit]
-Description=CMP 50HX PCIe Gen2 unlock and auto-retrain (direct BAR0 policy)
+Description=CMP 50HX PCIe Gen3/Gen2 unlock and auto-retrain (direct BAR0 policy; CMP50_PCIE_GEN=2 in EnvironmentFile for Gen2 only)
 Documentation=https://github.com/xrip/cmp50hx-unlock
 
 [Service]

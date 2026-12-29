@@ -1,0 +1,6 @@
+# Local research scratch: donor BIOS dumps, cloned tooling, generated
+# override images and production backups. Never commit ROM dumps.
+artifacts/donor-work/
+artifacts/prod-backup-20261227/
+efi-unlock/blobs/v67_payload_display.bin
+efi-unlock/blobs/v67_payload_gen3.bin

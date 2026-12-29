@@ -251,8 +251,10 @@ done
 # nouveau must not claim the card before the patched module at boot
 printf 'blacklist nouveau\n' > /etc/modprobe.d/cmp-unlock.conf
 
-# the patched cmp50hx module carries the ReBAR size as a module option
-printf 'options nvidia cmp50_rebar_size=%s\n' "${rebar_selector}" \
+# the patched cmp50hx module carries the ReBAR size as a module option;
+# cmp50_pcie_gen3=1 targets PCIe Gen3 with automatic Gen2 fallback
+# (set to 0 in /etc/modprobe.d/cmp50hx-unlock.conf for Gen2 only)
+printf 'options nvidia cmp50_rebar_size=%s cmp50_pcie_gen3=1\n' "${rebar_selector}" \
     > /etc/modprobe.d/cmp50hx-unlock.conf
 log "BAR1 selector ${rebar_selector} ($(( 1 << (rebar_selector + 6) )) MiB)"
 depmod -a "${krel}"
