@@ -1,5 +1,5 @@
 # CMP 50HX unlock
-**Stock unlocks off → full unlock, same overclock: +3,256% FP32 and +2,592% DP4A across three cards.**
+**Stock unlocks off → full unlock, same overclock: +3256% FP32 (33x) and +2592% DP4A (26x) across three cards.**
 
 **PCIe Gen3: 2.5→8.0 GT/s (2,500→8,000 MT/s), +220% per lane on two cards.**
 **PCIe Gen2: 2.5→5.0 GT/s (2,500→5,000 MT/s), +100% on the card capped at x1.**
