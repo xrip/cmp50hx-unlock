@@ -63,9 +63,34 @@ DP4A 1.689 → **47.984 TIOP/s (28.4x)** versus the locked baseline — the
 stock driver's GSP boot accepts the pre-OS state cleanly. Full matrix in
 [`efi-unlock/runs/20260910-ab-stock-vs-efi.md`](efi-unlock/runs/20260910-ab-stock-vs-efi.md).
 
-Linux also has a combined TPC and PCIe path. It uses the [nv-uefi-unlocker (NVUU)](https://github.com/physicsdolphin/nv-uefi-unlocker) EFI TPC unlock
-and the patched 610.43.03 driver. Patch 11 checks the external state before
-the driver uses the stock GSP handoff. The [patch branch](https://github.com/xrip/cmp50hx-unlock/tree/tpc-preunlock-handoff) contains the verified changes. The [combined Linux guide](docs/LINUX-GEN3.md#combined-tpc-and-pcie-validation) records the cold-boot result.
+## Combined Linux TPC and PCIe path
+
+The tested path combines the RC6 EFI loader from [nv-uefi-unlocker (NVUU)](https://github.com/physicsdolphin/nv-uefi-unlocker) with this repository's patched `610.43.03` driver. The loader uses `tpc_unlock=all-off` and `quadro=false` before it starts Linux.
+
+Patch 11 checks the external register state before the driver selects the stock GSP handoff. The driver then runs the Gen3 early retrain. The repository installer sets the handoff and Gen3 module options. It does not install the NVUU EFI loader.
+
+Use the source installer from `master`. Published `.run` packages need a new release to include these changes.
+
+Use the source installer from `master`. Published `.run` packages need a new release to include these changes.
+
+1. Install the NVUU EFI loader with the settings above. Set it to chainload Linux.
+2. Run `sudo bash install.sh --idle-governor` from the `master` checkout.
+3. Follow the [Linux Gen3 guide](docs/LINUX-GEN3.md) to disable `cmp50hx-gen2.service` and enable `cmp50hx-gen3.service`.
+4. Put the NVUU entry first in `BootOrder`. Keep `50HX Unlock` second as the fallback. Entry numbers vary by host.
+5. Reboot the host. Do not unload and reload the NVIDIA modules after the EFI writes.
+
+The test used a cold boot. It found the following SM counts and links:
+
+| GPU BDF | SMs | PCIe link | Locked baseline | Combined median | Change |
+|---|---:|---|---:|---:|---:|
+| `0000:03:00.0` | 58 | Gen3 x16 | 12.285 TFLOPS | 12.757 TFLOPS | +3.84% |
+| `0000:04:00.0` | 60 | Gen3 x16 | 12.004 TFLOPS | 12.667 TFLOPS | +5.52% |
+| `0000:06:00.0` | 60 | Gen2 x1 | 12.854 TFLOPS | 13.535 TFLOPS | +5.30% |
+| Mean | — | — | 12.381 TFLOPS | 12.986 TFLOPS | +4.89% |
+
+The test used kernel `7.2.9-cmp50hx`, NVIDIA `610.43.03`, and a 170 W power limit. The FP32 SGEMM test used N=8192, six warmup calls, and five measured batches of three calls. The SMID probe passed at 58/60/60. The FMA probe reported zero mismatches.
+
+The `0000:06:00.0` upstream port supports only Gen2 x1. The trainer kept that card at Gen2 and trained the other two cards at Gen3 x16. The [Linux Gen3 guide](docs/LINUX-GEN3.md#combined-tpc-and-pcie-validation) has the register checks and the full validation record.
 
 ReBAR, Gen2, and the RT-count override remain kernel patches (see the
 feature table in the directory README). Install guide, prerequisites,

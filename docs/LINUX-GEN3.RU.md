@@ -186,16 +186,16 @@ bash build.sh
 sudo test -d "artifacts/610.43.03-$(uname -r)" && echo artifact-present
 ```
 
-Однокомандный установщик загружает `master`. Он получит патч 11 после слияния
-этой ветки с `master`. До этого собери модули из ветки
-[`tpc-preunlock-handoff`](https://github.com/xrip/cmp50hx-unlock/tree/tpc-preunlock-handoff).
-Установи артефакты по шагам резервного копирования и установки из `install.sh`.
+Исходный установщик собирает патчи 10 и 11. Запусти его до холодной загрузки:
 
-Установщик репозитория записывает `cmp50_pcie_gen3=1`. Для совместного TPC-маршрута добавь
-`cmp50_preunlocked_handoff=1`. По умолчанию патч 11 оставляет этот параметр
-выключенным. Он включает стоковый GSP handoff только после проверки внешнего
-состояния. Для Linux Gen3 также нужны два registry-параметра NVIDIA, чтобы RM
-принимал запросы смены скорости:
+```bash
+sudo bash install.sh --idle-governor
+```
+
+Установщик записывает `cmp50_pcie_gen3=1` и
+`cmp50_preunlocked_handoff=1`. Патч 11 проверяет внешнее TPC-состояние перед
+выбором стокового GSP handoff. Установщик также записывает два registry-параметра
+NVIDIA, чтобы RM принимал запрос Gen3:
 
 ```conf
 # /etc/modprobe.d/cmp50hx-unlock.conf
@@ -218,10 +218,10 @@ cat /sys/module/nvidia/parameters/cmp50_preunlocked_handoff
 sudo grep -a -m1 -o 'CMP50_GEN3' "/lib/modules/$(uname -r)/updates/nvidia.ko"
 ```
 
-Для совместной схемы поставь NVUU EFI-запись перед записью `50HX Unlock` в
-`BootOrder`. Оставь `50HX Unlock` следующей записью для отката. Номера записей
-зависят от хоста. На тестовом хосте NVUU использовал Boot0005, а Boot0004
-оставался вторым.
+Для совместной схемы установи NVUU EFI отдельно. Установщик репозитория его
+не устанавливает. Поставь NVUU EFI-запись первой в `BootOrder`. Оставь
+`50HX Unlock` следующей записью для отката. Номера записей зависят от хоста.
+На тестовом хосте NVUU использовал Boot0005, а Boot0004 оставался вторым.
 
 ### 4. Пользовательские инструменты Linux
 

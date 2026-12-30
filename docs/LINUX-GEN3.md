@@ -190,16 +190,16 @@ bash build.sh
 sudo test -d "artifacts/610.43.03-$(uname -r)" && echo artifact-present
 ```
 
-The one-click installer fetches `master`. It will include patch 11 after this
-branch merges into `master`. Until then, build from the
-[`tpc-preunlock-handoff` branch](https://github.com/xrip/cmp50hx-unlock/tree/tpc-preunlock-handoff).
-Stage those artifacts with the backup and install steps in `install.sh`.
+The source installer builds patches 10 and 11. Run it before the cold boot:
 
-The installer writes a modprobe line with `cmp50_pcie_gen3=1`. Add
-`cmp50_preunlocked_handoff=1` for the combined TPC path. Patch 11 leaves this
-parameter off by default. The guard checks the external state before it selects
-the stock GSP handoff. The Linux Gen3 route also needs two NVIDIA registry
-options so RM accepts speed-change requests:
+```bash
+sudo bash install.sh --idle-governor
+```
+
+The installer writes `cmp50_pcie_gen3=1` and
+`cmp50_preunlocked_handoff=1`. Patch 11 checks the external TPC state before it
+selects the stock GSP handoff. The installer also writes two NVIDIA registry
+options so RM accepts Gen3 speed-change requests:
 
 ```conf
 # /etc/modprobe.d/cmp50hx-unlock.conf
@@ -222,7 +222,8 @@ cat /sys/module/nvidia/parameters/cmp50_preunlocked_handoff
 sudo grep -a -m1 -o 'CMP50_GEN3' "/lib/modules/$(uname -r)/updates/nvidia.ko"
 ```
 
-For the combined path, place the NVUU EFI entry first in `BootOrder`. Keep
+For the combined path, install the NVUU EFI separately. The repository
+installer does not install it. Place the NVUU EFI entry first in `BootOrder`. Keep
 the repository's `50HX Unlock` entry second as the fallback. Entry numbers
 vary by host. The test host used Boot0005 for NVUU and Boot0004 for `50HX Unlock`.
 
