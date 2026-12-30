@@ -182,6 +182,19 @@ while :; do
     all_fast=1
     for bdf in ${bfds}; do
         desired=${eff_gen[${bdf}]:-${TARGET_GEN}}
+        upstream=$(basename "$(dirname "$(readlink -f "/sys/bus/pci/devices/${bdf}")")")
+        gpu_cap=$(cap_gen "${bdf}")
+        up_cap=$(cap_gen "${upstream}")
+        if (( gpu_cap > 0 && desired > gpu_cap )); then
+            log "${bdf}: GPU LnkCap max Gen${gpu_cap}; capping this card's target"
+            desired=${gpu_cap}
+            eff_gen[${bdf}]=${desired}
+        fi
+        if (( up_cap > 0 && desired > up_cap )); then
+            log "${bdf}: upstream ${upstream} advertises max Gen${up_cap}; capping this card's target"
+            desired=${up_cap}
+            eff_gen[${bdf}]=${desired}
+        fi
         tgt=${desired}
         cap=$(cap_gen "${bdf}")
         (( tgt > cap )) && tgt=${cap}
@@ -225,7 +238,6 @@ while :; do
             (( tgt > cap )) && tgt=${cap}
             (( tgt < 2 )) && continue
         fi
-        upstream=$(basename "$(dirname "$(readlink -f "/sys/bus/pci/devices/${bdf}")")")
         log "${bdf}: card unlocked (target Gen${tgt}), firing retrain via ${upstream} (link now Gen${cur})"
         retrain "${upstream}" "${tgt}"
         for _ in $(seq 1 $(( RETRAIN_WAIT_SEC * 10 ))); do

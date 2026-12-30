@@ -1,4 +1,4 @@
-Русская версия: [README.RU.md](README.RU.md) · [20 GB guide](docs/20GB.md) · [20 GB guide (RU)](docs/20GB_RU.md)
+Русская версия: [README.RU.md](README.RU.md) · [20 GB guide](docs/20GB.md) · [20 GB guide (RU)](docs/20GB_RU.md) · [Linux Gen3 guide](docs/LINUX-GEN3.md) · [Linux Gen3 guide (RU)](docs/LINUX-GEN3.RU.md)
 
 # CMP 50HX 610.43.03 unlock guide
 
@@ -642,6 +642,14 @@ plain retrain pulses do not train Gen3 on TU102). Verified live on
 Windows (driver 616.92): `GEN3 ACHIEVED`, LNKSTA Gen3 x16, pinned
 H2D/D2H 11.1/10.1 GB/s (Gen1 baseline 3.3 GB/s). Training still depends
 on slot/riser signal integrity at 8 GT/s per host.
+
+Linux uses the same policy and EFI preparation, but GSP-RM `610.43.03` still
+falls back to Gen2 when the driver's own retrain runs. The tested Linux route
+forces P8, primes the Gen3 target with RM `SET_PCIE_SPEED(2)`/`SET_PCIE_SPEED(3)`
+and then runs the fork policy/upstream retrain. See the
+[Linux PCIe Gen3 guide](docs/LINUX-GEN3.md) and the Russian
+[version](docs/LINUX-GEN3.RU.md) for the complete sequence, pitfalls and
+verification lines.
 
 ### IDA proof and live result
 

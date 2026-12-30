@@ -1,0 +1,14 @@
+[Unit]
+Description=CMP 50HX PCIe Gen3 staged training (RM Gen2 + policy/root retrain)
+Documentation=https://github.com/REXDEVRU/cmp50hx-unlock/blob/master/docs/LINUX-GEN3.md
+Conflicts=cmp50hx-gen2.service
+After=cmp-idle-governor.service
+Wants=cmp-idle-governor.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cmp50hx-gen3-train
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target
