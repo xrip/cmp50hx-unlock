@@ -19,13 +19,15 @@ Patch 11 kept Gen3 early retraining active.
 
 The modules loaded during a cold boot. A live module reload failed during GSP boot. Stage the modules and module options on disk, then reboot to test this path.
 
-| GPU BDF | SM count | Final link |
-|---|---:|---|
-| `0000:03:00.0` | 58 | Gen3 x16 |
-| `0000:04:00.0` | 60 | Gen3 x16 |
-| `0000:06:00.0` | 60 | Gen2 x1 |
+| GPU BDF | SM count | Final link | Rate per lane |
+|---|---:|---|---|
+| `0000:03:00.0` | 58 | Gen3 x16 | `8.0 GT/s` / `8,000 MT/s` |
+| `0000:04:00.0` | 60 | Gen3 x16 | `8.0 GT/s` / `8,000 MT/s` |
+| `0000:06:00.0` | 60 | Gen2 x1 | `5.0 GT/s` / `5,000 MT/s` |
 
 The upstream port for `0000:06:00.0` advertises Gen2 x1. The trainer marked that card `CAP_LIMIT`. It kept the other two cards at Gen3 x16.
+
+The saved stock-driver A/B reported Gen1 at `2.5 GT/s` (`2,500 MT/s`) per lane. The combined run reached 3.2 times that rate on the two Gen3 links and 2 times on the Gen2-limited link. These are raw link rates, not application throughput.
 
 The SMID probe found 58, 60, and 60 unique SMIDs. The FMA probe passed with zero mismatches.
 

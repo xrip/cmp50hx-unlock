@@ -1,6 +1,9 @@
 # CMP 50HX unlock
 **Measured vs fully locked stock: +3,064% FP32 and +2,741% DP4A with the standard EFI unlock.**
 
+**PCIe Gen3: 2.5→8.0 GT/s (2,500→8,000 MT/s), +220% per lane on two cards.**
+**PCIe Gen2: 2.5→5.0 GT/s (2,500→5,000 MT/s), +100% on the capped card.**
+
 That single-card OpenCL A/B measured FP32 from 0.427 to 13.512 TFLOPS and DP4A from 1.689 to 47.984 TIOP/s. It used the repository EFI path. It did not use NVUU all-off. We do not have a same-benchmark fully-stock result for the combined TPC and Gen3 path. See the [stock-to-EFI A/B report](efi-unlock/runs/20260910-ab-stock-vs-efi.md).
 
 ## What is this?
@@ -36,13 +39,14 @@ The Linux trainer chooses the maximum PCIe generation that both sides advertise.
 This SGEMM table measures the TPC increment over an already compute-unlocked 56-SM baseline. It is not a fully stock-to-combined comparison.
 
 The test used three CMP 50HX cards, NVIDIA 610.43.03, kernel 7.2.9-cmp50hx, and a 170 W power limit. The benchmark used FP32 SGEMM at N=8192.
+The stock-driver test reported PCIe Gen1 at 2.5 GT/s (2,500 MT/s) per lane. The combined test reached 8.0 GT/s (8,000 MT/s) on two cards and 5.0 GT/s (5,000 MT/s) on the upstream-limited card. These are raw per-lane link rates, not application bandwidth.
 
-| GPU BDF | SMs | PCIe link | 56-SM compute-unlocked baseline | Combined median | Change |
-|---|---:|---|---:|---:|---:|
-| `0000:03:00.0` | 58 | Gen3 x16 | 12.285 TFLOPS | 12.757 TFLOPS | +3.84% |
-| `0000:04:00.0` | 60 | Gen3 x16 | 12.004 TFLOPS | 12.667 TFLOPS | +5.52% |
-| `0000:06:00.0` | 60 | Gen2 x1 | 12.854 TFLOPS | 13.535 TFLOPS | +5.30% |
-| Mean | — | — | 12.381 TFLOPS | 12.986 TFLOPS | +4.89% |
+| GPU BDF | SMs | PCIe link | Rate per lane | 56-SM compute-unlocked baseline | Combined median | Change |
+|---|---:|---|---|---:|---:|---:|
+| `0000:03:00.0` | 58 | Gen3 x16 | 8.0 GT/s / 8,000 MT/s | 12.285 TFLOPS | 12.757 TFLOPS | +3.84% |
+| `0000:04:00.0` | 60 | Gen3 x16 | 8.0 GT/s / 8,000 MT/s | 12.004 TFLOPS | 12.667 TFLOPS | +5.52% |
+| `0000:06:00.0` | 60 | Gen2 x1 | 5.0 GT/s / 5,000 MT/s | 12.854 TFLOPS | 13.535 TFLOPS | +5.30% |
+| Mean | — | — | — | 12.381 TFLOPS | 12.986 TFLOPS | +4.89% |
 
 The `0000:06:00.0` upstream port supports only Gen2 x1. The SMID probe found 58, 60, and 60 unique SMIDs. The FMA probe found zero mismatches.
 

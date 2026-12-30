@@ -3003,7 +3003,8 @@ We tested the combined path on three CMP 50HX cards with NVIDIA open modules
 `tpc_unlock=all-off` and `quadro=false`. A cold boot exposed 58, 60 and 60
 unique SMIDs. The FMA probe returned zero mismatches.
 
-The two x16 cards reached Gen3 x16. The third card reached Gen2 x1 because its
+The two x16 cards reached Gen3 x16 at `8.0 GT/s` (`8,000 MT/s`) per lane.
+The third card reached Gen2 x1 at `5.0 GT/s` (`5,000 MT/s`) because its
 upstream port advertises Gen2 x1. The boot trainer reported
 `PASS_GEN3_TRAINED` for all three cards at their supported link speeds.
 
