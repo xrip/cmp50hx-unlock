@@ -1,0 +1,385 @@
+#!/usr/bin/env bash
+# CMP 50HX Gen3 staged trainer for Linux hosts.
+#
+# The fork driver and EFI clear the Gen3 fuse shadows and preserve Gen3
+# capability through gsp-ready, but on this host the root-port retrain only
+# reaches 8 GT/s once the link is already running at Gen2.  The successful
+# sequence is:
+#   1. wait for the NVIDIA driver and for all CMP 50HX GPUs in forced P8;
+#   2. if the driver already brought every GPU to Gen3 x16, skip the downshift;
+#   3. otherwise request Gen2 through NVIDIA RM
+#      (NV2080_CTRL_CMD_BUS_SET_PCIE_SPEED=2), then issue SET_PCIE_SPEED(3);
+#      on firmware where direct SET(3) is rejected it still arms the GPU target
+#      for the userspace root-port retrain;
+#   4. run the fork policy/retrain helper (CMP50_PCIE_GEN=3) to reach Gen3;
+#   5. latch Target Link Speed 3 on GPU and upstream port, verify 8 GT/s x16;
+#   6. optionally start llama-server and wait for its /health endpoint.
+#
+# The reference host runs llama-server.service; if that unit is absent, the
+# script exits successfully after training the links.  Override the unit or
+# health URL with CMP50HX_LLAMA_UNIT / CMP50HX_HEALTH_URL.
+#
+# The userspace root-port retrain is one-shot per driver initialization on this
+# host: after a successful Gen3 train, an RM downgrade to Gen2 followed by the
+# same retrain no longer reaches Gen3.  A Gen3 link that is already up must
+# therefore be left alone, and a failed boot-time train falls back to Gen2
+# until the next clean reboot.
+#
+# The Gen3 status lines printed by this service are deliberately in the
+# "<BDF>: PASS, link at 8.0 GT/s" form, with the GPU and upstream link state
+# read back from sysfs.
+set -u -o pipefail
+
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+readonly RM_TOOL="/usr/local/sbin/cmp50hx-rm-pcie"
+readonly POLICY_TOOL="/usr/local/sbin/cmp50hx-gen3"
+readonly GOVERNOR="cmp-idle-governor.service"
+readonly LLAMA="${CMP50HX_LLAMA_UNIT:-llama-server.service}"
+readonly HEALTH_URL="${CMP50HX_HEALTH_URL:-http://127.0.0.1:8080/health}"
+readonly DRIVER_TIMEOUT_SEC="${CMP50HX_DRIVER_TIMEOUT_SEC:-180}"
+readonly P8_TIMEOUT_SEC="${CMP50HX_P8_TIMEOUT_SEC:-90}"
+readonly POLICY_TIMEOUT_SEC="${CMP50HX_POLICY_TIMEOUT_SEC:-120}"
+readonly LLAMA_TIMEOUT_SEC="${CMP50HX_LLAMA_TIMEOUT_SEC:-90}"
+
+declare -a BDFS=()
+
+log() {
+    printf 'cmp50hx-gen3-train: %s\n' "$*"
+}
+
+driver_loaded() {
+    grep -q '^nvidia ' /proc/modules 2>/dev/null
+}
+
+get_cmp_bdfs() {
+    local dev vendor device
+    for dev in /sys/bus/pci/devices/*; do
+        [[ -f "$dev/vendor" && -f "$dev/device" ]] || continue
+        read -r vendor < "$dev/vendor" || continue
+        read -r device < "$dev/device" || continue
+        [[ "$vendor" == "0x10de" && "$device" == "0x1e09" ]] || continue
+        basename "$dev"
+    done | LC_ALL=C sort
+}
+
+link_gen() {
+    local speed
+    speed=$(cat "/sys/bus/pci/devices/$1/current_link_speed" 2>/dev/null) || {
+        echo 0
+        return 1
+    }
+    case "$speed" in
+        *2.5*)  echo 1 ;;
+        *5.0*)  echo 2 ;;
+        *8.0*)  echo 3 ;;
+        *16.0*) echo 4 ;;
+        *32.0*) echo 5 ;;
+        *)      echo 0 ;;
+    esac
+}
+
+link_width() {
+    cat "/sys/bus/pci/devices/$1/current_link_width" 2>/dev/null || echo 0
+}
+
+upstream_of() {
+    local path
+    path=$(readlink -f "/sys/bus/pci/devices/$1") || return 1
+    basename "$(dirname "$path")"
+}
+
+set_tls() {
+    local bdf="$1" gen="$2" cur value
+    cur=$(setpci -s "$bdf" CAP_EXP+30.W 2>/dev/null) || return 1
+    [[ "$cur" =~ ^[0-9a-fA-F]{4}$ ]] || return 1
+    value=$(( (0x$cur & 0xfff0) | gen ))
+    setpci -s "$bdf" "CAP_EXP+30.W=$(printf '%04x' "$value")" >/dev/null || return 1
+}
+
+wait_for_driver() {
+    local deadline=$((SECONDS + DRIVER_TIMEOUT_SEC))
+    local smi_count sysfs_count
+    local modprobed=0
+    if ! driver_loaded; then
+        if modprobe nvidia >/dev/null 2>&1; then
+            modprobed=1
+            log "loaded NVIDIA driver with modprobe"
+        fi
+    fi
+    while (( SECONDS < deadline )); do
+        mapfile -t BDFS < <(get_cmp_bdfs)
+        sysfs_count=${#BDFS[@]}
+        if (( sysfs_count > 0 )) && command -v nvidia-smi >/dev/null 2>&1; then
+            smi_count=$(nvidia-smi -L 2>/dev/null | grep -c 'NVIDIA CMP 50HX' || true)
+            if (( smi_count == sysfs_count )); then
+                modprobe nvidia_uvm >/dev/null 2>&1 || true
+                return 0
+            fi
+        fi
+        if (( modprobed == 0 )) && (( SECONDS + 10 < deadline )) \
+                && ! driver_loaded; then
+            if modprobe nvidia >/dev/null 2>&1; then
+                modprobed=1
+                log "loaded NVIDIA driver with modprobe"
+            fi
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+wait_for_p8() {
+    local deadline=$((SECONDS + P8_TIMEOUT_SEC))
+    local -a states=()
+    local ok state s
+    while (( SECONDS < deadline )); do
+        mapfile -t states < <(nvidia-smi --query-gpu=pstate --format=csv,noheader 2>/dev/null || true)
+        if (( ${#states[@]} == ${#BDFS[@]} && ${#states[@]} > 0 )); then
+            ok=1
+            for state in "${states[@]}"; do
+                s=${state//[[:space:]]/}
+                [[ "$s" == "P8" ]] || ok=0
+            done
+            if (( ok == 1 )); then
+                return 0
+            fi
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+train_gen2() {
+    local bdf attempt gen ok
+    for bdf in "${BDFS[@]}"; do
+        ok=0
+        for attempt in 1 2 3; do
+            log "$bdf: RM SET_PCIE_SPEED(2), attempt $attempt"
+            if "$RM_TOOL" --bdf "$bdf" --speed 2; then
+                gen=$(link_gen "$bdf")
+                if (( gen >= 2 )); then
+                    ok=1
+                    break
+                fi
+            fi
+            sleep 1
+        done
+        if (( ok != 1 )); then
+            log "ERROR: $bdf did not reach Gen2"
+            return 1
+        fi
+        log "$bdf: Gen2 link ready ($(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null))"
+    done
+    return 0
+}
+
+prime_gen3_target() {
+    local bdf gen
+    for bdf in "${BDFS[@]}"; do
+        log "$bdf: requesting Gen3 target via RM SET_PCIE_SPEED(3)"
+        if "$RM_TOOL" --bdf "$bdf" --speed 3 >/dev/null 2>&1; then
+            gen=$(link_gen "$bdf")
+            if (( gen >= 3 )); then
+                log "$bdf: RM SET_PCIE_SPEED(3) reached Gen3 directly"
+            else
+                log "$bdf: RM SET_PCIE_SPEED(3) returned success but link is Gen$gen"
+            fi
+        else
+            gen=$(link_gen "$bdf")
+            if (( gen >= 3 )); then
+                log "$bdf: RM SET_PCIE_SPEED(3) reported an error but link is Gen$gen"
+            else
+                log "$bdf: RM SET_PCIE_SPEED(3) rejected (link Gen$gen); root-port retrain will finish the transition"
+            fi
+        fi
+    done
+    sleep 10
+    return 0
+}
+
+train_gen3() {
+    local tmp rc bdf up gpu_gen up_gen gpu_width up_width
+    tmp=$(mktemp) || return 1
+    log "running fork policy/retrain helper with CMP50_PCIE_GEN=3"
+    timeout "$POLICY_TIMEOUT_SEC" env CMP50_PCIE_GEN=3 "$POLICY_TOOL" 2>&1 | tee "$tmp"
+    rc=${PIPESTATUS[0]}
+    if (( rc != 0 )); then
+        log "ERROR: policy/retrain helper failed or timed out (rc=$rc)"
+        rm -f "$tmp"
+        return 1
+    fi
+
+    for bdf in "${BDFS[@]}"; do
+        up=$(upstream_of "$bdf") || { rm -f "$tmp"; return 1; }
+        if ! set_tls "$bdf" 3 || ! set_tls "$up" 3; then
+            log "ERROR: failed to latch Target Link Speed 3 on $bdf/$up"
+            rm -f "$tmp"
+            return 1
+        fi
+    done
+    sleep 1
+
+    for bdf in "${BDFS[@]}"; do
+        up=$(upstream_of "$bdf") || { rm -f "$tmp"; return 1; }
+        gpu_gen=$(link_gen "$bdf")
+        up_gen=$(link_gen "$up")
+        gpu_width=$(link_width "$bdf")
+        up_width=$(link_width "$up")
+        if (( gpu_gen < 3 || up_gen < 3 || gpu_width <= 0 || up_width <= 0 )); then
+            log "ERROR: $bdf not at Gen3 after retrain: gpu=Gen$gpu_gen x$gpu_width upstream=Gen$up_gen x$up_width"
+            rm -f "$tmp"
+            return 1
+        fi
+        log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (upstream Gen$up_gen x$up_width, target TLS=3)"
+    done
+    rm -f "$tmp"
+    return 0
+}
+
+all_links_gen3() {
+    local bdf up gpu_gen up_gen gpu_width up_width
+    for bdf in "${BDFS[@]}"; do
+        up=$(upstream_of "$bdf") || return 1
+        gpu_gen=$(link_gen "$bdf")
+        up_gen=$(link_gen "$up")
+        gpu_width=$(link_width "$bdf")
+        up_width=$(link_width "$up")
+        (( gpu_gen >= 3 && up_gen >= 3 && gpu_width > 0 && up_width > 0 )) || return 1
+    done
+    return 0
+}
+
+report_already_gen3() {
+    local bdf up gpu_gen up_gen gpu_width up_width
+    for bdf in "${BDFS[@]}"; do
+        up=$(upstream_of "$bdf") || return 1
+        set_tls "$bdf" 3 || return 1
+        set_tls "$up" 3 || return 1
+    done
+    sleep 1
+    for bdf in "${BDFS[@]}"; do
+        up=$(upstream_of "$bdf") || return 1
+        gpu_gen=$(link_gen "$bdf")
+        up_gen=$(link_gen "$up")
+        gpu_width=$(link_width "$bdf")
+        up_width=$(link_width "$up")
+        (( gpu_gen >= 3 && up_gen >= 3 && gpu_width > 0 && up_width > 0 )) || return 1
+        log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (upstream Gen$up_gen x$up_width, target TLS=3)"
+    done
+    return 0
+}
+
+fallback_gen2() {
+    local bdf up gpu_gen up_gen ok=1
+    if ! train_gen2; then
+        return 1
+    fi
+    for bdf in "${BDFS[@]}"; do
+        up=$(upstream_of "$bdf") || return 1
+        set_tls "$bdf" 2 || return 1
+        set_tls "$up" 2 || return 1
+    done
+    sleep 1
+    for bdf in "${BDFS[@]}"; do
+        up=$(upstream_of "$bdf") || return 1
+        gpu_gen=$(link_gen "$bdf")
+        up_gen=$(link_gen "$up")
+        if (( gpu_gen >= 2 && up_gen >= 2 )); then
+            log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (Gen2 fallback)"
+        else
+            log "ERROR: $bdf Gen2 fallback failed: gpu=Gen$gpu_gen upstream=Gen$up_gen"
+            ok=0
+        fi
+    done
+    (( ok == 1 ))
+}
+
+llama_installed() {
+    [[ -n "$LLAMA" ]] && systemctl cat "$LLAMA" >/dev/null 2>&1
+}
+
+start_llama() {
+    local deadline=$((SECONDS + LLAMA_TIMEOUT_SEC)) code
+    if ! llama_installed; then
+        log "no $LLAMA unit installed; skipping service start"
+        return 0
+    fi
+    systemctl start "$LLAMA" || {
+        log "ERROR: failed to start $LLAMA"
+        return 1
+    }
+    while (( SECONDS < deadline )); do
+        if systemctl is-active --quiet "$LLAMA"; then
+            code=$(curl -sS -m 3 -o /dev/null -w '%{http_code}' "$HEALTH_URL" 2>/dev/null || true)
+            if [[ "$code" == "200" ]]; then
+                log "$LLAMA active; $HEALTH_URL -> 200"
+                return 0
+            fi
+        fi
+        sleep 2
+    done
+    log "ERROR: $LLAMA did not reach a healthy state within ${LLAMA_TIMEOUT_SEC}s"
+    return 1
+}
+
+if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+    log "ERROR: must be run as root"
+    exit 1
+fi
+[[ -x "$RM_TOOL" ]] || { log "ERROR: RM tool missing or not executable: $RM_TOOL"; exit 1; }
+[[ -x "$POLICY_TOOL" ]] || { log "ERROR: policy helper missing or not executable: $POLICY_TOOL"; exit 1; }
+
+if llama_installed && systemctl is-active --quiet "$LLAMA"; then
+    log "stopping $LLAMA before training"
+    systemctl stop "$LLAMA" || { log "ERROR: failed to stop $LLAMA"; exit 1; }
+fi
+
+if ! wait_for_driver; then
+    log "ERROR: NVIDIA driver did not expose ${#BDFS[@]} CMP 50HX GPUs within ${DRIVER_TIMEOUT_SEC}s"
+    exit 1
+fi
+log "driver ready: ${#BDFS[@]} CMP 50HX: ${BDFS[*]}"
+
+systemctl start "$GOVERNOR" >/dev/null 2>&1 || log "WARNING: failed to start $GOVERNOR"
+if ! wait_for_p8; then
+    log "ERROR: GPUs did not all reach forced P8 within ${P8_TIMEOUT_SEC}s"
+    exit 1
+fi
+log "all GPUs are in P8"
+sleep 5
+
+if all_links_gen3; then
+    log "all links are already Gen3; leaving them up without an RM downshift"
+    if report_already_gen3; then
+        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at Gen3"
+        start_llama
+        exit $?
+    fi
+    log "WARNING: a Gen3 link dropped while latching target speed; continuing with full training"
+fi
+
+for attempt in 1 2; do
+    log "Gen3 training attempt $attempt"
+    if train_gen2 && prime_gen3_target && train_gen3; then
+        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at Gen3"
+        if start_llama; then
+            exit 0
+        fi
+        exit 1
+    fi
+    log "attempt $attempt did not reach Gen3"
+    systemctl start "$GOVERNOR" >/dev/null 2>&1 || true
+    wait_for_p8 || true
+done
+
+log "WARNING: Gen3 training failed after 2 attempts; falling back to Gen2"
+if fallback_gen2; then
+    log "FALLBACK_GEN2: all cards at Gen2"
+    if start_llama; then
+        exit 0
+    fi
+    exit 1
+fi
+log "ERROR: Gen3 and Gen2 training both failed"
+exit 1

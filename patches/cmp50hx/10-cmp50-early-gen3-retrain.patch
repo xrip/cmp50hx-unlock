@@ -1,0 +1,135 @@
+--- a/kernel-open/nvidia/nv.c
++++ b/kernel-open/nvidia/nv.c
+@@ -1451,0 +1452,88 @@
++/*
++ * Called by RM immediately after the post-booter Gen3 policy kick, before
++ * GSP-RM starts.  At this point the card has just adopted the unlocked
++ * Gen3 capability.  The Gen2-only host fix in xrip/cmp50hx-unlock#68 showed
++ * that programming both ends' Target Link Speed and firing a retrain in this
++ * window makes the capability survive until gsp-ready; without it GSP
++ * reverts LNKCAP to Gen1 before gsp-ready.  Busy-wait only, because RM may
++ * hold locks here.
++ */
++void NV_API_CALL
++nv_cmp50hx_early_gen3_retrain(nv_state_t *nv)
++{
++    nv_linux_state_t *nvl;
++    struct pci_dev *gpu;
++    struct pci_dev *upstream;
++    u32 gpu_cap = 0;
++    u32 gpu_cap_after = 0;
++    u16 gpu_ctl2 = 0;
++    u16 upstream_ctl2 = 0;
++    u16 gpu_sta = 0;
++    u16 up_sta = 0;
++    int ret;
++    int i;
++
++    if ((nv == NULL) || !cmp50_pcie_gen3)
++        return;
++
++    nvl = NV_GET_NVL_FROM_NV_STATE(nv);
++    gpu = nvl->pci_dev;
++    if (!nv_cmp50hx_is_supported(gpu))
++        return;
++
++    upstream = pci_upstream_bridge(gpu);
++    if (upstream == NULL)
++        return;
++
++    ret = pcie_capability_read_dword(gpu, PCI_EXP_LNKCAP, &gpu_cap);
++    if (ret || ((gpu_cap & PCI_EXP_LNKCAP_SLS) < 3U))
++    {
++        NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                      "CMP50_GEN3: EARLY_RETRAIN_SKIP ret=%d cap=%08x\n",
++                      ret, gpu_cap);
++        return;
++    }
++
++    ret = pcie_capability_read_word(gpu, PCI_EXP_LNKCTL2, &gpu_ctl2);
++    if (!ret)
++        ret = pcie_capability_write_word(gpu, PCI_EXP_LNKCTL2,
++            (gpu_ctl2 & ~PCI_EXP_LNKCTL2_TLS) |
++            PCI_EXP_LNKCTL2_TLS_8_0GT);
++    if (!ret)
++    {
++        ret = pcie_capability_read_word(upstream, PCI_EXP_LNKCTL2,
++                                        &upstream_ctl2);
++    }
++    if (!ret)
++        ret = pcie_capability_write_word(upstream, PCI_EXP_LNKCTL2,
++            (upstream_ctl2 & ~PCI_EXP_LNKCTL2_TLS) |
++            PCI_EXP_LNKCTL2_TLS_8_0GT);
++    if (!ret)
++        ret = pcie_capability_set_word(upstream, PCI_EXP_LNKCTL,
++                                       PCI_EXP_LNKCTL_RL);
++    if (ret)
++    {
++        NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                      "CMP50_GEN3: EARLY_RETRAIN_ERR ret=%d cap=%08x\n",
++                      ret, gpu_cap);
++        return;
++    }
++
++    for (i = 0; i < 200; i++)
++    {
++        mdelay(1);
++        if (pcie_capability_read_word(upstream, PCI_EXP_LNKSTA, &up_sta))
++            break;
++        if (!(up_sta & PCI_EXP_LNKSTA_LT) &&
++            ((up_sta & PCI_EXP_LNKSTA_CLS) >= PCI_EXP_LNKSTA_CLS_8_0GB))
++            break;
++    }
++
++    (void)pcie_capability_read_dword(gpu, PCI_EXP_LNKCAP, &gpu_cap_after);
++    (void)pcie_capability_read_word(gpu, PCI_EXP_LNKSTA, &gpu_sta);
++    NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                  "CMP50_GEN3: EARLY_RETRAIN_DONE cap=%08x cap_after=%08x "
++                  "gpu_lnksta=%04x up_lnksta=%04x ms=%d\n",
++                  gpu_cap, gpu_cap_after, gpu_sta, up_sta, i + 1);
++}
++
+@@ -1473,0 +1562 @@
++    NvBool already_adopted;
+@@ -1538,0 +1628,17 @@
++     * If the early retrain in the post-booter phase preserved the adopted
++     * capability, do not kick LTSSM again: adoption is one-shot and a kick
++     * would re-derive the now-GSP-clobbered set and lose even Gen2.  Still
++     * restore the policy registers (without a kick) before the host-side
++     * retrain below, as the Gen2 X99 fix does.
++     */
++    ret = pcie_capability_read_dword(gpu, PCI_EXP_LNKCAP, &gpu_cap);
++    already_adopted = (!ret && ((gpu_cap & PCI_EXP_LNKCAP_SLS) >= 2U));
++    if (already_adopted)
++    {
++        NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                      "CMP50_PCIE: ALREADY_ADOPTED at open cap=%08x "
++                      "target_gen=%u; reasserting policy without LTSSM kick\n",
++                      gpu_cap, target_gen);
++    }
++
++    /*
+@@ -1586 +1692 @@
+-        if (policy_ok)
++        if (policy_ok && !already_adopted)
+@@ -1593,0 +1700,2 @@
++        if (!ret && already_adopted)
++            break;
+--- a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
++++ b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
+@@ -116,0 +117,2 @@
++/* kernel-open/nvidia/nv.c: keep the adopted Gen3 capability alive across GSP boot. */
++extern void nv_cmp50hx_early_gen3_retrain(void *nv);
+@@ -1648,0 +1651,12 @@
++        if (cmp50_pcie_gen3)
++        {
++            nv_cmp50hx_early_gen3_retrain(pGpu->pOsGpuInfo);
++            NV_PRINTF(LEVEL_ERROR,
++                      "CMP50_GEN3: POST_EARLY_RETRAIN CAP=%08x CAP2=%08x "
++                      "STAT=%08x LC2=%08x PL=%08x\n",
++                      GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CAP),
++                      GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CAP2),
++                      GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_STATUS),
++                      GPU_REG_RD32(pGpu, CMP50_PCIE_LINK_CTRL2),
++                      GPU_REG_RD32(pGpu, CMP50_PCIE_PL_LINK_RATE));
++        }
