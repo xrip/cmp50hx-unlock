@@ -1,4 +1,4 @@
-Русская версия: [README.RU.md](README.RU.md) · [20 GB guide](docs/20GB.md) · [20 GB guide (RU)](docs/20GB_RU.md) · [Linux Gen3 guide](docs/LINUX-GEN3.md) · [Linux Gen3 guide (RU)](docs/LINUX-GEN3.RU.md)
+Русская версия: [README.RU.md](README.RU.md) · [20 GB guide](docs/20GB.md) · [20 GB guide (RU)](docs/20GB_RU.md) · [Linux Gen3 guide](docs/LINUX-GEN3.md) · [Linux Gen3 guide (RU)](docs/LINUX-GEN3.RU.md) · [Combined TPC + PCIe](docs/LINUX-GEN3.md#combined-tpc-and-pcie-validation)
 
 # CMP 50HX 610.43.03 unlock guide
 
@@ -62,6 +62,10 @@ Linux with zero Xid, and an A/B test against the **stock, unpatched**
 DP4A 1.689 → **47.984 TIOP/s (28.4x)** versus the locked baseline — the
 stock driver's GSP boot accepts the pre-OS state cleanly. Full matrix in
 [`efi-unlock/runs/20260910-ab-stock-vs-efi.md`](efi-unlock/runs/20260910-ab-stock-vs-efi.md).
+
+Linux also has a combined TPC and PCIe path. It uses the [nv-uefi-unlocker (NVUU)](https://github.com/physicsdolphin/nv-uefi-unlocker) EFI TPC unlock
+and the patched 610.43.03 driver. Patch 11 checks the external state before
+the driver uses the stock GSP handoff. The [patch branch](https://github.com/xrip/cmp50hx-unlock/tree/tpc-preunlock-handoff) contains the verified changes. The [combined Linux guide](docs/LINUX-GEN3.md#combined-tpc-and-pcie-validation) records the cold-boot result.
 
 ReBAR, Gen2, and the RT-count override remain kernel patches (see the
 feature table in the directory README). Install guide, prerequisites,

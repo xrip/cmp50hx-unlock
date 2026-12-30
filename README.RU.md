@@ -1,6 +1,6 @@
 # Руководство по разблокировке CMP 50HX 610.43.03
 
-[Инструкция для 20 ГБ](docs/20GB_RU.md) · [English 20 GB guide](docs/20GB.md) · [Linux Gen3 (RU)](docs/LINUX-GEN3.RU.md) · [Linux Gen3 (EN)](docs/LINUX-GEN3.md)
+[Инструкция для 20 ГБ](docs/20GB_RU.md) · [English 20 GB guide](docs/20GB.md) · [Linux Gen3 (RU)](docs/LINUX-GEN3.RU.md) · [Linux Gen3 (EN)](docs/LINUX-GEN3.md) · [Combined TPC + PCIe](docs/LINUX-GEN3.RU.md)
 
 Этот репозиторий собирает и устанавливает патченные открытые модули ядра
 NVIDIA `610.43.03` для CMP 50HX (TU102). В руководстве описаны патчи
@@ -47,6 +47,11 @@ Linux без единого POST — поэтому для разблокиро�
 (28.4x)** против залоченного базлайна — GSP-загрузка стокового драйвера
 принимает pre-OS-состояние без ошибок. Полная матрица:
 [`efi-unlock/runs/20260910-ab-stock-vs-efi.md`](efi-unlock/runs/20260910-ab-stock-vs-efi.md).
+
+В Linux можно совместить TPC-разблокировку из [nv-uefi-unlocker (NVUU)](https://github.com/physicsdolphin/nv-uefi-unlocker) с патченным путём
+PCIe Gen3. Патч 11 проверяет внешнее состояние перед передачей управления
+стоковому GSP. Проверенные изменения находятся в [ветке GitHub](https://github.com/xrip/cmp50hx-unlock/tree/tpc-preunlock-handoff).
+Холодная загрузка описана в [руководстве Linux](docs/LINUX-GEN3.RU.md).
 
 ReBAR, Gen2 и отчёт 56 RT-ядер остаются за патчами ядра (таблица
 возможностей — в README каталога). Инструкция по установке, требования к

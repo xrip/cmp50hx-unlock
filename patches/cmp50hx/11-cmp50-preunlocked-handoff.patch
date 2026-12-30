@@ -1,0 +1,207 @@
+--- a/kernel-open/nvidia/nv.c
++++ b/kernel-open/nvidia/nv.c
+@@ -1392,4 +1392,9 @@
+     "CMP 50HX: target PCIe generation (non-zero=Gen3 with Gen2 fallback, 0=Gen2 only)");
+-
++
++unsigned int cmp50_preunlocked_handoff = 0;
++module_param(cmp50_preunlocked_handoff, uint, 0444);
++MODULE_PARM_DESC(cmp50_preunlocked_handoff,
++    "CMP 50HX: use stock handoff only after verified external all-gates pre-unlock state");
++
+ static NvBool
+ nv_cmp50hx_is_supported(struct pci_dev *gpu)
+--- a/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
++++ b/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
+@@ -5739,4 +5739,6 @@
+ }
+-
++
++NvBool kgspCmp50IsExternalPreUnlocked(OBJGPU *pGpu);
++
+ static NV_STATUS
+ _kgspCreateSignatureMemdesc
+@@ -5752,5 +5754,6 @@
+     NvBool bCmp50PcCanary =
+         (pGpu->idInfo.PCIDeviceID == CMP50_PC_CANARY_PCI_DEVICE_ID) &&
+-        CMP50_PC_CANARY_PCI_SUBDEVICE_MATCHES(pGpu->idInfo.PCISubDeviceID);
++        CMP50_PC_CANARY_PCI_SUBDEVICE_MATCHES(pGpu->idInfo.PCISubDeviceID) &&
++        !kgspCmp50IsExternalPreUnlocked(pGpu);
+     NvU64 signatureMemdescSize = bCmp50PcCanary ?
+         CMP50_PC_CANARY_SIGNATURE_SIZE :
+--- a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
++++ b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
+@@ -102,4 +102,5 @@
+ #define CMP50_FUSE_CTRL_STATE_IDLE           (4U << 16)
+ #define CMP50_FUSE_DEBUGCTRL_PLM             0x000210E0U
++#define CMP50_FUSE_FLOORSWEEP_PLM            0x000210DCU
+ #define CMP50_FUSE_SHADOW_START              0x00021100U
+ #define CMP50_FUSE_SHADOW_COUNT              ((0x00022000U - CMP50_FUSE_SHADOW_START) / 4U)
+@@ -146,4 +147,33 @@
+ }
+-
++
++extern unsigned int cmp50_preunlocked_handoff;
++
++NvBool
++kgspCmp50IsExternalPreUnlocked
++(
++    OBJGPU *pGpu
++)
++{
++    if ((pGpu == NULL) || (cmp50_preunlocked_handoff == 0U) ||
++        !s_isCmp50ComputeUnlock(pGpu))
++    {
++        return NV_FALSE;
++    }
++
++    return (GPU_REG_RD32(pGpu, CMP50_FECS_FEATURE_PLM) == 0xFFFFFFFFU) &&
++           (GPU_REG_RD32(pGpu, CMP50_FECS_SM_SPEED_OVERRIDE_0) ==
++            CMP50_FECS_SM_SPEED_FULL_0) &&
++           (GPU_REG_RD32(pGpu, CMP50_FECS_SM_SPEED_OVERRIDE_1) ==
++            CMP50_FECS_SM_SPEED_FULL_1) &&
++           (GPU_REG_RD32(pGpu, CMP50_FUSE_EN_SW_OVERRIDE) == 1U) &&
++           (GPU_REG_RD32(pGpu, CMP50_FUSE_WDATA) == 0U) &&
++           ((GPU_REG_RD32(pGpu, CMP50_FUSE_CTRL) &
++             CMP50_FUSE_CTRL_STATE_MASK) == CMP50_FUSE_CTRL_STATE_IDLE) &&
++           /* The RM readback can have bit 4 clear. */
++           ((GPU_REG_RD32(pGpu, CMP50_FUSE_DEBUGCTRL_PLM) | 0x10U) ==
++            0xFFFFFFFFU) &&
++           (GPU_REG_RD32(pGpu, CMP50_FUSE_FLOORSWEEP_PLM) == 0xFFFFFFFFU);
++}
++
+-
++
+ static NvBool
+@@ -1139,7 +1169,15 @@
+     NvU32 cmp50StateIndex = s_cmp50StockflowGpuIndex(pGpu);
+     NvBool bCmp50RetryRejoin = NV_FALSE;
++    NvBool bCmp50ExternalPreUnlocked = kgspCmp50IsExternalPreUnlocked(pGpu);
++
++    if (bCmp50ExternalPreUnlocked)
++    {
++        NV_PRINTF(LEVEL_ERROR,
++                  "CMP50_EXTERNAL_PREUNLOCK: verified FEAT/SS/fuse-shadow state; using stock handoff\n");
++    }
+-
++
+     if ((bootMode == KGSP_BOOT_MODE_NORMAL) &&
+         s_isCmp50ComputeUnlock(pGpu) &&
++        !bCmp50ExternalPreUnlocked &&
+         g_cmp50V274PhaseCommitted[cmp50StateIndex])
+     {
+@@ -1566,5 +1604,5 @@
+              * transaction. Other devices keep the stock lifetime.
+              */
+-            if (!s_isCmp50ComputeUnlock(pGpu))
++            if (!s_isCmp50ComputeUnlock(pGpu) || bCmp50ExternalPreUnlocked)
+             {
+                 portMemFree(pKernelGsp->pPreparedFwsecCmd);
+@@ -1575,5 +1613,5 @@
+         }
+-
++
+-        if (s_isCmp50ComputeUnlock(pGpu))
++        if (s_isCmp50ComputeUnlock(pGpu) && !bCmp50ExternalPreUnlocked)
+         {
+             g_cmp50V274FwsecReady[cmp50StateIndex] = NV_TRUE;
+@@ -1595,4 +1633,5 @@
+     if ((bootMode == KGSP_BOOT_MODE_NORMAL) &&
+         s_isCmp50ComputeUnlock(pGpu) &&
++        !bCmp50ExternalPreUnlocked &&
+         !bCmp50RetryRejoin)
+     {
+@@ -1614,38 +1653,41 @@
+         s_isCmp50ComputeUnlock(pGpu))
+     {
+-        NvU32 postWprLo = GPU_REG_RD32(pGpu, NV_PFB_PRI_MMU_WPR2_ADDR_LO);
+-        NvU32 postWprHi = GPU_REG_RD32(pGpu, NV_PFB_PRI_MMU_WPR2_ADDR_HI);
+-        NvU32 postSpeed0 = GPU_REG_RD32(pGpu, CMP50_FECS_SM_SPEED_OVERRIDE_0);
+-        NvU32 postSpeed1 = GPU_REG_RD32(pGpu, CMP50_FECS_SM_SPEED_OVERRIDE_1);
+-        NvU32 postPlm = GPU_REG_RD32(pGpu, CMP50_FECS_FEATURE_PLM);
+-        NvU32 postResetPlm =
+-            GPU_REG_RD32(pGpu, CMP50_SEC2_RESET_PLM);
+-        if ((postWprLo >= postWprHi) ||
+-            (postSpeed0 != CMP50_FECS_SM_SPEED_FULL_0) ||
+-            (postSpeed1 != CMP50_FECS_SM_SPEED_FULL_1) ||
+-            (postPlm != CMP50_FECS_FEATURE_PLM_POSTLOCK) ||
+-            ((postResetPlm != CMP50_SEC2_RESET_PLM_STOCK) &&
+-             (postResetPlm != 0x000000FFU)))
++        if (!bCmp50ExternalPreUnlocked)
+         {
++            NvU32 postWprLo = GPU_REG_RD32(pGpu, NV_PFB_PRI_MMU_WPR2_ADDR_LO);
++            NvU32 postWprHi = GPU_REG_RD32(pGpu, NV_PFB_PRI_MMU_WPR2_ADDR_HI);
++            NvU32 postSpeed0 = GPU_REG_RD32(pGpu, CMP50_FECS_SM_SPEED_OVERRIDE_0);
++            NvU32 postSpeed1 = GPU_REG_RD32(pGpu, CMP50_FECS_SM_SPEED_OVERRIDE_1);
++            NvU32 postPlm = GPU_REG_RD32(pGpu, CMP50_FECS_FEATURE_PLM);
++            NvU32 postResetPlm =
++                GPU_REG_RD32(pGpu, CMP50_SEC2_RESET_PLM);
++            if ((postWprLo >= postWprHi) ||
++                (postSpeed0 != CMP50_FECS_SM_SPEED_FULL_0) ||
++                (postSpeed1 != CMP50_FECS_SM_SPEED_FULL_1) ||
++                (postPlm != CMP50_FECS_FEATURE_PLM_POSTLOCK) ||
++                ((postResetPlm != CMP50_SEC2_RESET_PLM_STOCK) &&
++                 (postResetPlm != 0x000000FFU)))
++            {
++                NV_PRINTF(LEVEL_ERROR,
++                          "CMP50_COMPUTE_UNLOCK_V525: stock Booter mismatch "
++                          "WPR=%08x:%08x SS0=0x%08x SS1=0x%08x "
++                          "FECS=0x%08x RESET=0x%08x\n",
++                          postWprHi, postWprLo, postSpeed0, postSpeed1,
++                          postPlm, postResetPlm);
++                return NV_ERR_INVALID_STATE;
++            }
++            if (postResetPlm == 0x000000FFU)
++            {
++                NV_PRINTF(LEVEL_ERROR,
++                          "CMP50_STOCKFLOW_V551: "
++                          "STOCK_BOOTER_RESET_FF_ACCEPTED\n");
++            }
+             NV_PRINTF(LEVEL_ERROR,
+-                      "CMP50_COMPUTE_UNLOCK_V525: stock Booter mismatch "
++                      "CMP50_COMPUTE_UNLOCK_V525: INPLACE_STOCK_BOOTER_AFTER_UNLOCK_PASS "
+                       "WPR=%08x:%08x SS0=0x%08x SS1=0x%08x "
+-                      "FECS=0x%08x RESET=0x%08x\n",
++                      "FECS_PLM=0x%08x RESET_PLM=0x%08x\n",
+                       postWprHi, postWprLo, postSpeed0, postSpeed1,
+                       postPlm, postResetPlm);
+-            return NV_ERR_INVALID_STATE;
+         }
+-        if (postResetPlm == 0x000000FFU)
+-        {
+-            NV_PRINTF(LEVEL_ERROR,
+-                      "CMP50_STOCKFLOW_V551: "
+-                      "STOCK_BOOTER_RESET_FF_ACCEPTED\n");
+-        }
+-        NV_PRINTF(LEVEL_ERROR,
+-                  "CMP50_COMPUTE_UNLOCK_V525: INPLACE_STOCK_BOOTER_AFTER_UNLOCK_PASS "
+-                  "WPR=%08x:%08x SS0=0x%08x SS1=0x%08x "
+-                  "FECS_PLM=0x%08x RESET_PLM=0x%08x\n",
+-                  postWprHi, postWprLo, postSpeed0, postSpeed1,
+-                  postPlm, postResetPlm);
+         s_cmp50ApplyGen2Policy(pGpu, "post-booter");
+         if (cmp50_pcie_gen3)
+--- a/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_booter_tu102.c
++++ b/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_booter_tu102.c
+@@ -54,5 +54,6 @@
+ #define CMP50_SEC2_DMEM_CLEAR_END     0x00010000U
+-
++
+ NvBool kgspCmp50GetExploitMode(OBJGPU *pGpu);
++NvBool kgspCmp50IsExternalPreUnlocked(OBJGPU *pGpu);
+-
++
+ static NvBool
+@@ -73,3 +74,5 @@
+ {
+-    return s_isCmp50Device(pGpu) && kgspCmp50GetExploitMode(pGpu);
++    return s_isCmp50Device(pGpu) &&
++           !kgspCmp50IsExternalPreUnlocked(pGpu) &&
++           kgspCmp50GetExploitMode(pGpu);
+ }
+@@ -420,3 +423,4 @@
+-    if (s_isCmp50Device(pGpu))
++    if (s_isCmp50Device(pGpu) &&
++        !kgspCmp50IsExternalPreUnlocked(pGpu))
+     {
+         s_clearCmp50Sec2ExploitDmem(

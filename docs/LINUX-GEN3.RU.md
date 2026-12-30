@@ -8,6 +8,35 @@
 
 Английская версия: [`LINUX-GEN3.md`](LINUX-GEN3.md).
 
+## Совместная проверка TPC и PCIe
+
+Тест объединил RC6 EFI-загрузчик из [nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) с Linux-маршрутом Gen3 из этого репозитория. Загрузчик использовал `tpc_unlock=all-off` и `quadro=false`.
+
+Тест использовал ядро `7.2.9-cmp50hx` и открытые модули NVIDIA `610.43.03`. Драйвер получил параметр `cmp50_preunlocked_handoff=1`. Он выбрал стоковый GSP handoff только после успешной проверки регистров. Патч 11 сохранил ранний Gen3 retrain.
+
+Модули загрузились при холодном старте. Проверка с горячей перезагрузкой модулей завершилась ошибкой GSP. Для этой схемы заранее установи файлы модулей и их параметры, затем перезагрузи хост.
+
+| BDF GPU | Число SM | Итоговый линк |
+|---|---:|---|
+| `0000:03:00.0` | 58 | Gen3 x16 |
+| `0000:04:00.0` | 60 | Gen3 x16 |
+| `0000:06:00.0` | 60 | Gen2 x1 |
+
+Upstream-порт `0000:06:00.0` заявляет только Gen2 x1. Тренер сообщил `CAP_LIMIT` для этой карты и оставил две другие карты на Gen3 x16.
+
+SMID-probe обнаружил 58, 60 и 60 уникальных SMID. FMA-probe завершился без ошибок.
+
+FP32 SGEMM-тест использовал лимит мощности 170 W, размер N=8192, шесть прогревочных вызовов и пять измеренных групп по три вызова. В закрытом baseline каждая карта имела 56 SM.
+
+| BDF GPU | Закрытый baseline | Совместный режим | Изменение |
+|---|---:|---:|---:|
+| `0000:03:00.0` | 12.285 TFLOPS | 12.757 TFLOPS | +3.84% |
+| `0000:04:00.0` | 12.004 TFLOPS | 12.667 TFLOPS | +5.52% |
+| `0000:06:00.0` | 12.854 TFLOPS | 13.535 TFLOPS | +5.30% |
+| Среднее | 12.381 TFLOPS | 12.986 TFLOPS | +4.89% |
+
+Одна измеренная группа для `0000:03:00.0` показала 3.633 TFLOPS. Остальные четыре группы дали от 12.664 до 12.813 TFLOPS. Медиана составила 12.757 TFLOPS. Проверка результата прошла.
+
 ## Проверенная конфигурация и результат
 
 Последовательность проверена на хосте с тремя CMP 50HX:
@@ -149,7 +178,7 @@ Secure Boot должен быть выключен либо EFI должен б�
 
 ### 3. Патченные модули ядра
 
-В репозитории есть патч 10, он добавлен в `build.sh`.
+В серию сборки входят патчи 10 и 11. Скрипт `build.sh` применяет оба патча.
 Собери модули под текущее ядро:
 
 ```bash
@@ -157,18 +186,24 @@ bash build.sh
 sudo test -d "artifacts/610.43.03-$(uname -r)" && echo artifact-present
 ```
 
-Установи их штатно установщиком репозитория (`sudo bash install.sh` или
-release-`.run`). Установщик пишет строку modprobe с `cmp50_pcie_gen3=1`, но
-для Linux Gen3 дополнительно нужны два registry-параметра NVIDIA, чтобы RM
+Однокомандный установщик загружает `master`. Он получит патч 11 после слияния
+этой ветки с `master`. До этого собери модули из ветки
+[`tpc-preunlock-handoff`](https://github.com/xrip/cmp50hx-unlock/tree/tpc-preunlock-handoff).
+Установи артефакты по шагам резервного копирования и установки из `install.sh`.
+
+Установщик репозитория записывает `cmp50_pcie_gen3=1`. Для совместного TPC-маршрута добавь
+`cmp50_preunlocked_handoff=1`. По умолчанию патч 11 оставляет этот параметр
+выключенным. Он включает стоковый GSP handoff только после проверки внешнего
+состояния. Для Linux Gen3 также нужны два registry-параметра NVIDIA, чтобы RM
 принимал запросы смены скорости:
 
 ```conf
 # /etc/modprobe.d/cmp50hx-unlock.conf
-options nvidia cmp50_rebar_size=8 cmp50_pcie_gen3=1 NVreg_EnablePCIeGen3=1 NVreg_RegistryDwords="RMPcieLinkSpeed=0x5"
+options nvidia cmp50_rebar_size=8 cmp50_pcie_gen3=1 cmp50_preunlocked_handoff=1 NVreg_EnablePCIeGen3=1 NVreg_RegistryDwords="RMPcieLinkSpeed=0x5"
 ```
 
-Оставь значение `cmp50_rebar_size`, выбранное установщиком; на проверенном
-хосте это `8` (BAR1 16 GiB). Без `NVreg_EnablePCIeGen3=1` и
+Оставь значение `cmp50_rebar_size`, выбранное установщиком. На проверенном
+хосте оно было `8` (BAR1 16 GiB). Без `NVreg_EnablePCIeGen3=1` и
 `RMPcieLinkSpeed=0x5` RM `SET_PCIE_SPEED(3)` вернёт `0x56
 NV_ERR_NOT_SUPPORTED` вместо `0x40`. После изменения модулей или опций
 modprobe выполни `sudo depmod -a` и пересобери initramfs
@@ -179,8 +214,14 @@ modprobe выполни `sudo depmod -a` и пересобери initramfs
 ```bash
 modinfo -F version nvidia
 cat /sys/module/nvidia/parameters/cmp50_pcie_gen3
+cat /sys/module/nvidia/parameters/cmp50_preunlocked_handoff
 sudo grep -a -m1 -o 'CMP50_GEN3' "/lib/modules/$(uname -r)/updates/nvidia.ko"
 ```
+
+Для совместной схемы поставь NVUU EFI-запись перед записью `50HX Unlock` в
+`BootOrder`. Оставь `50HX Unlock` следующей записью для отката. Номера записей
+зависят от хоста. На тестовом хосте NVUU использовал Boot0005, а Boot0004
+оставался вторым.
 
 ### 4. Пользовательские инструменты Linux
 

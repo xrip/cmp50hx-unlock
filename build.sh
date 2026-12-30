@@ -75,6 +75,7 @@ case "${card}" in
             08-cmp50-driver-profiling.patch
             09-cmp50-mailbox-high-address.patch
             10-cmp50-early-gen3-retrain.patch
+            11-cmp50-preunlocked-handoff.patch
         )
         ;;
     *)
@@ -171,6 +172,8 @@ grep -q ': RETRAIN_PASS' \
     "${source_dir}/kernel-open/nvidia/nv.c"
 grep -q 'cmp50_pcie_gen3' \
     "${source_dir}/kernel-open/nvidia/nv.c"
+grep -q 'cmp50_preunlocked_handoff' \
+    "${source_dir}/kernel-open/nvidia/nv.c"
 grep -q 'EARLY_RETRAIN_DONE' \
     "${source_dir}/kernel-open/nvidia/nv.c"
 grep -q 'CMP50_PCIE_DIAG_V1' "${source_dir}/kernel-open/nvidia/nv.c"
@@ -204,6 +207,7 @@ grep -a -q 'CMP50_GSP_READY_' "${artifact_dir}/nvidia.ko"
 grep -a -q 'CMP50_REBAR' "${artifact_dir}/nvidia.ko"
 grep -a -q 'CMP50_PCIE_DIAG_V1' "${artifact_dir}/nvidia.ko"
 grep -a -q 'CMP50_GEN3' "${artifact_dir}/nvidia.ko"
+grep -a -q 'cmp50_preunlocked_handoff' "${artifact_dir}/nvidia.ko"
 grep -q 'NV2080_CTRL_GR_INFO_INDEX_RT_CORE_COUNT' "${source_dir}/src/nvidia/src/kernel/gpu/gr/kernel_graphics.c"
 grep -q 'data = 56U' "${source_dir}/src/nvidia/src/kernel/gpu/gr/kernel_graphics.c"
 

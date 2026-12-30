@@ -2979,3 +2979,39 @@ Both IDBs contain the supported names, parameters, comments, and recovered
 descriptor type; changed functions were force-recompiled, read back, and
 saved. Exact addresses, rejected method writes, hashes, function names, and
 open gaps are recorded in the candidate-audit README.
+
+## Patch 11: external TPC pre-unlock handoff
+
+Patch 11 adds the default-off module parameter `cmp50_preunlocked_handoff`.
+Set the parameter to `1` to enable the check. The driver checks the card
+identity and the EFI-written FECS, speed-select and fuse state. If a required
+value does not match, the driver stays on the existing CMP50 boot path.
+
+When the check passes, the driver uses the stock GSP signature and stock
+Booter path. It skips the V274-specific post-Booter checks. It still runs the
+Gen3 policy and early retrain. This preserves the PCIe path after the external
+TPC unlock.
+
+The RM read `DEBUGCTRL_PLM=0xffffffef` during the handoff. Bit 4 was clear.
+Patch 11 allows that bit to be clear and requires every other bit to be open.
+The guard also checks the FECS feature mask, both full-speed values,
+`EN_SW_OVERRIDE`, `FUSE_WDATA`, the idle fuse-controller state and
+`FLOORSWEEP_PLM`.
+
+We tested the combined path on three CMP 50HX cards with NVIDIA open modules
+`610.43.03` and kernel `7.2.9-cmp50hx`. The RC6 NVUU loader used
+`tpc_unlock=all-off` and `quadro=false`. A cold boot exposed 58, 60 and 60
+unique SMIDs. The FMA probe returned zero mismatches.
+
+The two x16 cards reached Gen3 x16. The third card reached Gen2 x1 because its
+upstream port advertises Gen2 x1. The boot trainer reported
+`PASS_GEN3_TRAINED` for all three cards at their supported link speeds.
+
+The combined FP32 SGEMM test measured a mean of `12.986 TFLOPS`. The locked
+56-SM baseline measured `12.381 TFLOPS` under the same 170 W limit. The full
+per-card results and test method are in
+[`LINUX-GEN3.md`](LINUX-GEN3.md#combined-tpc-and-pcie-validation).
+
+The live module reload failed during GSP boot. The test passed after the
+patched modules loaded at cold boot. Stage module files and options before a
+cold boot when you use this handoff mode.

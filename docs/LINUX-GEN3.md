@@ -8,6 +8,38 @@ trainer and the systemd unit.
 
 A Russian translation is in [`LINUX-GEN3.RU.md`](LINUX-GEN3.RU.md).
 
+## Combined TPC and PCIe validation
+
+Booting the RC6 EFI loader from [nv-uefi-unlocker (NVUU)](https://github.com/physicsdolphin/nv-uefi-unlocker) set the TPC state before Linux loaded. The loader used `tpc_unlock=all-off` and `quadro=false`.
+
+The test used kernel `7.2.9-cmp50hx` and NVIDIA open modules `610.43.03`.
+The driver used `cmp50_preunlocked_handoff=1`.
+The driver selected the stock GSP handoff only after its register checks passed.
+Patch 11 kept Gen3 early retraining active.
+
+The modules loaded during a cold boot. A live module reload failed during GSP boot. Stage the modules and module options on disk, then reboot to test this path.
+
+| GPU BDF | SM count | Final link |
+|---|---:|---|
+| `0000:03:00.0` | 58 | Gen3 x16 |
+| `0000:04:00.0` | 60 | Gen3 x16 |
+| `0000:06:00.0` | 60 | Gen2 x1 |
+
+The upstream port for `0000:06:00.0` advertises Gen2 x1. The trainer marked that card `CAP_LIMIT`. It kept the other two cards at Gen3 x16.
+
+The SMID probe found 58, 60, and 60 unique SMIDs. The FMA probe passed with zero mismatches.
+
+The FP32 SGEMM test used a 170 W power limit, N=8192, six warmup calls, and five measured batches of three calls. The locked baseline had 56 SMs on each card.
+
+| GPU BDF | Locked baseline | Combined path | Change |
+|---|---:|---:|---:|
+| `0000:03:00.0` | 12.285 TFLOPS | 12.757 TFLOPS | +3.84% |
+| `0000:04:00.0` | 12.004 TFLOPS | 12.667 TFLOPS | +5.52% |
+| `0000:06:00.0` | 12.854 TFLOPS | 13.535 TFLOPS | +5.30% |
+| Mean | 12.381 TFLOPS | 12.986 TFLOPS | +4.89% |
+
+One measured batch for `0000:03:00.0` was 3.633 TFLOPS. Its other four batches ranged from 12.664 to 12.813 TFLOPS. The median was 12.757 TFLOPS, and the result check passed.
+
 ## Validated configuration and result
 
 The sequence was validated on a host with three CMP 50HX cards:
@@ -150,7 +182,7 @@ in firmware `db`; otherwise firmware will refuse the payload.
 
 ### 3. Patched kernel modules
 
-This repository includes patch 10 and adds it to `build.sh`.
+The build series includes patches 10 and 11. The `build.sh` script applies both patches.
 Build the modules for the running kernel:
 
 ```bash
@@ -158,30 +190,41 @@ bash build.sh
 sudo test -d "artifacts/610.43.03-$(uname -r)" && echo artifact-present
 ```
 
-Install them with the normal repository installer (`sudo bash install.sh` or
-the release `.run`). The installer writes a modprobe line with
-`cmp50_pcie_gen3=1`, but the Linux Gen3 route also needs two NVIDIA registry
+The one-click installer fetches `master`. It will include patch 11 after this
+branch merges into `master`. Until then, build from the
+[`tpc-preunlock-handoff` branch](https://github.com/xrip/cmp50hx-unlock/tree/tpc-preunlock-handoff).
+Stage those artifacts with the backup and install steps in `install.sh`.
+
+The installer writes a modprobe line with `cmp50_pcie_gen3=1`. Add
+`cmp50_preunlocked_handoff=1` for the combined TPC path. Patch 11 leaves this
+parameter off by default. The guard checks the external state before it selects
+the stock GSP handoff. The Linux Gen3 route also needs two NVIDIA registry
 options so RM accepts speed-change requests:
 
 ```conf
 # /etc/modprobe.d/cmp50hx-unlock.conf
-options nvidia cmp50_rebar_size=8 cmp50_pcie_gen3=1 NVreg_EnablePCIeGen3=1 NVreg_RegistryDwords="RMPcieLinkSpeed=0x5"
+options nvidia cmp50_rebar_size=8 cmp50_pcie_gen3=1 cmp50_preunlocked_handoff=1 NVreg_EnablePCIeGen3=1 NVreg_RegistryDwords="RMPcieLinkSpeed=0x5"
 ```
 
-Keep the `cmp50_rebar_size` value selected by your installer; in the tested
-host it is `8` (16 GiB BAR1). Without `NVreg_EnablePCIeGen3=1` and
+Keep the `cmp50_rebar_size` value selected by your installer. The test host
+used `8` (16 GiB BAR1). Without `NVreg_EnablePCIeGen3=1` and
 `RMPcieLinkSpeed=0x5`, RM `SET_PCIE_SPEED(3)` returns `0x56
-NV_ERR_NOT_SUPPORTED` instead of `0x40`. Run `sudo depmod -a` and rebuild the
-initramfs (`sudo bash install-initramfs.sh`) after changing module files or
-modprobe options.
+NV_ERR_NOT_SUPPORTED` instead of `0x40`. Run `sudo depmod -a` after you change
+module files or modprobe options. Rebuild the initramfs with
+`sudo bash install-initramfs.sh`.
 
 The driver must report `cmp50_pcie_gen3=1` and come from the fork artifact:
 
 ```bash
 modinfo -F version nvidia
 cat /sys/module/nvidia/parameters/cmp50_pcie_gen3
+cat /sys/module/nvidia/parameters/cmp50_preunlocked_handoff
 sudo grep -a -m1 -o 'CMP50_GEN3' "/lib/modules/$(uname -r)/updates/nvidia.ko"
 ```
+
+For the combined path, place the NVUU EFI entry first in `BootOrder`. Keep
+the repository's `50HX Unlock` entry second as the fallback. Entry numbers
+vary by host. The test host used Boot0005 for NVUU and Boot0004 for `50HX Unlock`.
 
 ### 4. Linux userspace tools
 
