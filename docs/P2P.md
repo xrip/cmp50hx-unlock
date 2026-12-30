@@ -17,8 +17,15 @@ build was installed on Ubuntu 24.04.4 with kernel 6.8.0-139-generic and
 two 20 GiB CMP 50HX cards. nvidia-smi topo -p2p r and -p2p w reported
 OK for both GPU directions.
 
-This checks the driver's P2P capability report; no CUDA transfer benchmark
-was run. On this host, booting with intel_iommu=on iommu=pt made GSP startup
+On 2026-12-30, a three-card CMP 50HX host ran another stock-to-unlock check.
+The stock driver and boot path reported GNS for every pair in both matrices.
+The combined NVUU TPC and Gen3 path reported OK for every pair. Both runs used
+the same overclock: 170 W, +0 MHz core offset and +1000 MHz memory offset.
+The host used kernel 7.2.9-cmp50hx and NVIDIA open modules 610.43.03.
+
+This test reports the driver's P2P capability. It does not measure P2P
+transfer speed. The OpenCL stock-to-unlock A/B did not run a CUDA transfer
+benchmark. On this host, booting with intel_iommu=on iommu=pt made GSP startup
 fail. The prior mitigations=off boot line was restored.
 
 Kernel command line used:

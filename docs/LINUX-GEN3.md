@@ -1,12 +1,75 @@
 # Linux PCIe Gen3 activation for CMP 50HX
 
-This guide documents the complete Linux sequence that brings CMP 50HX cards
-(device `10de:1e09`) and their upstream root ports to PCIe Gen3 `8.0 GT/s x16`
-with NVIDIA open kernel modules `610.43.03`. It covers the kernel patch, the
-Gen3 UEFI payload, BIOS prerequisites, the Linux RM helper, the boot-time
-trainer and the systemd unit.
+This guide covers the Linux sequence for CMP 50HX cards (device `10de:1e09`).
+The sequence trains each card to the highest PCIe generation that the card
+and its upstream root port support. On the test host, two cards reached
+Gen3 x16 at `8.0 GT/s`. One card reached Gen2 x1 at `5.0 GT/s`.
+
+The setup uses NVIDIA open kernel modules `610.43.03`. This guide covers the
+kernel patch, the Gen3 UEFI payload, BIOS prerequisites, the Linux RM helper,
+the boot-time trainer and the systemd unit.
 
 A Russian translation is in [`LINUX-GEN3.RU.md`](LINUX-GEN3.RU.md).
+
+## Full-stock to full-unlock OpenCL test
+
+This A/B ran on 2026-12-30 with three CMP 50HX cards. It used kernel
+`7.2.9-cmp50hx` and NVIDIA open modules `610.43.03` in both modes. It kept the
+same overclock in both runs: a `170 W` power limit, a `+0 MHz` core offset and
+a `+1000 MHz` memory offset.
+
+The stock run used the saved stock driver modules and direct Ubuntu boot entry
+`0000`. It did not use the EFI unlock, custom NVIDIA module options, the
+Gen3 trainer or the idle governor. The full-unlock run used NVUU `tpc_unlock=all-off`,
+`quadro=false`, the combined patched driver and the Gen3 trainer. The trainer
+reached each card's highest supported link.
+
+The stock `nvidia.ko` SHA-256 was
+`7c6c36bb9403828f7d236f1101ff655f55e08bc0ec54a2fb22bf54933f86fc1e`.
+The combined `nvidia.ko` SHA-256 was
+`b8dd12704ec6167e260d4cbe846bc29fecbbc9b63bce276a81c5f94b42c1180d`.
+
+Both runs used ProjectPhysX OpenCL-Benchmark at commit
+`088a4533ab92df18173ba73fa576b3e15d09a16d`. The same binary tested OpenCL
+device IDs `0`, `1` and `2`. The driver changed the device order between boots,
+so the results below match devices by PCI bus address. The binary SHA-256 was
+`b33c950f0f91d3360abfb640c77abb37f4f115d868597f127ad2b92f8b08fb83`.
+
+| GPU BDF | SMs (stock → unlock) | PCIe link (stock → unlock) | FP32 TFLOPS (stock → unlock) | DP4A TIOP/s (stock → unlock) |
+|---|---:|---|---:|---:|
+| `0000:03:00.0` | 56 → 58 | Gen1 x16 → Gen3 x16 | 0.419 → 13.783 | 1.649 → 43.857 |
+| `0000:04:00.0` | 56 → 60 | Gen1 x16 → Gen3 x16 | 0.417 → 14.132 | 1.649 → 44.394 |
+| `0000:06:00.0` | 56 → 60 | Gen1 x1 → Gen2 x1 | 0.427 → 14.465 | 1.690 → 46.013 |
+| Mean | — | — | 0.421 → 14.127 (+3,256%) | 1.663 → 44.755 (+2,592%) |
+
+The Gen1 links ran at `2.5 GT/s` (`2,500 MT/s`) per lane in stock mode. The
+unlocked links ran at `8.0 GT/s` (`8,000 MT/s`) on `03:00.0` and `04:00.0`,
+and `5.0 GT/s` (`5,000 MT/s`) on `06:00.0`. The last card stays at Gen2 x1
+because its upstream port supports only Gen2 x1.
+
+The OpenCL test reported these PCIe transfer rates:
+
+| GPU BDF | Send (stock → unlock) | Receive (stock → unlock) | Bidirectional (stock → unlock) |
+|---|---:|---:|---:|
+| `0000:03:00.0` | 3.13 → 3.32 GB/s | 3.33 → 3.56 GB/s | 2.97 → 3.29 GB/s |
+| `0000:04:00.0` | 3.08 → 3.30 GB/s | 3.34 → 3.54 GB/s | 1.48 → 1.64 GB/s |
+| `0000:06:00.0` | 0.19 → 0.38 GB/s | 0.21 → 0.43 GB/s | 0.19 → 0.39 GB/s |
+
+The benchmark estimates a PCIe generation from the measured bandwidth and
+assumes an x16 link. Its output reported Gen1 x16 even when `nvidia-smi`
+reported a trained Gen3 x16 link. The [benchmark README](https://github.com/ProjectPhysX/OpenCL-Benchmark#measurements)
+describes this estimate. Use `nvidia-smi` link state for the negotiated
+generation and width. Treat the benchmark's send, receive and bidirectional
+values as measured transfer rates, not raw link rates.
+
+Average coalesced memory read was `543.84 GB/s` in stock mode and
+`543.46 GB/s` after unlock. Average coalesced write was `512.47 GB/s` and
+`505.05 GB/s`.
+
+The stock P2P read and write matrices reported `GNS` (`GPU not supported`) for
+every card pair. The full-unlock matrices reported `OK` for every pair. This
+verifies the driver's P2P capability report. It does not measure P2P transfer
+speed.
 
 ## Combined TPC and PCIe validation
 
@@ -31,7 +94,7 @@ The saved stock-driver A/B reported Gen1 at `2.5 GT/s` (`2,500 MT/s`) per lane. 
 
 The SMID probe found 58, 60, and 60 unique SMIDs. The FMA probe passed with zero mismatches.
 
-The FP32 SGEMM test used a 170 W power limit, N=8192, six warmup calls, and five measured batches of three calls. The baseline already had compute throttling removed and 56 SMs on each card.
+The FP32 SGEMM test below is a separate comparison. It used a 170 W power limit, N=8192, six warmup calls, and five measured batches of three calls. Its baseline already had compute throttling removed and 56 SMs on each card. For the full-stock to full-unlock A/B, use the OpenCL results above.
 
 | GPU BDF | 56-SM compute-unlocked baseline | Combined path | Change |
 |---|---:|---:|---:|
@@ -42,7 +105,7 @@ The FP32 SGEMM test used a 170 W power limit, N=8192, six warmup calls, and five
 
 One measured batch for `0000:03:00.0` was 3.633 TFLOPS. Its other four batches ranged from 12.664 to 12.813 TFLOPS. The median was 12.757 TFLOPS, and the result check passed.
 
-The table measures the TPC increment over a 56-SM compute-unlocked baseline. It does not measure the total gain from fully stock to the combined NVUU TPC and Gen3 state.
+The SGEMM table measures the TPC increment over a 56-SM compute-unlocked baseline. It does not measure the total gain from fully stock to the combined NVUU TPC and Gen3 state.
 
 ## Validated configuration and result
 

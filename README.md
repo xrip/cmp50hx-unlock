@@ -1,10 +1,10 @@
 # CMP 50HX unlock
-**Measured vs fully locked stock: +3,064% FP32 and +2,741% DP4A with the standard EFI unlock.**
+**Stock unlocks off → full unlock, same overclock: +3,256% FP32 and +2,592% DP4A across three cards.**
 
 **PCIe Gen3: 2.5→8.0 GT/s (2,500→8,000 MT/s), +220% per lane on two cards.**
-**PCIe Gen2: 2.5→5.0 GT/s (2,500→5,000 MT/s), +100% on the capped card.**
+**PCIe Gen2: 2.5→5.0 GT/s (2,500→5,000 MT/s), +100% on the card capped at x1.**
 
-That single-card OpenCL A/B measured FP32 from 0.427 to 13.512 TFLOPS and DP4A from 1.689 to 47.984 TIOP/s. It used the repository EFI path. It did not use NVUU all-off. We do not have a same-benchmark fully-stock result for the combined TPC and Gen3 path. See the [stock-to-EFI A/B report](efi-unlock/runs/20260910-ab-stock-vs-efi.md).
+The three-card OpenCL A/B measured mean FP32 from 0.421 to 14.127 TFLOPS and DP4A from 1.663 to 44.755 TIOP/s. Both runs used 170 W, a +0 MHz core offset, and a +1000 MHz memory offset. The stock run used the stock driver and no unlock path.
 
 ## What is this?
 
@@ -17,7 +17,7 @@ This repository builds and installs patched NVIDIA 610.43.03 open kernel modules
 - PCIe unlock: the trainer selects the highest generation that the GPU and upstream port both support. It checks training per card and falls back when needed.
 - ReBAR: 16 GiB by default, with an optional 32 GiB setting.
 - 20 GB boards: the driver supports dynamic WPR ranges and passed tests with four 20 GB cards.
-- P2P: the driver reports `OK` for tested card pairs. We did not run a transfer benchmark.
+- P2P: `nvidia-smi` reports `OK` for every peer pair on the test host. We did not measure peer transfer speed.
 - RT count: supported APIs report 56 RT cores. The tested CMP path does not execute RT instructions.
 
 ### Other items
@@ -36,21 +36,16 @@ The Linux trainer chooses the maximum PCIe generation that both sides advertise.
 
 ## Measured on one test system
 
-This SGEMM table measures the TPC increment over an already compute-unlocked 56-SM baseline. It is not a fully stock-to-combined comparison.
+This A/B compared the stock driver and boot path with the full unlock path. Both runs kept the same overclock: 170 W, +0 MHz core, and +1000 MHz memory.
 
-The test used three CMP 50HX cards, NVIDIA 610.43.03, kernel 7.2.9-cmp50hx, and a 170 W power limit. The benchmark used FP32 SGEMM at N=8192.
-The stock-driver test reported PCIe Gen1 at 2.5 GT/s (2,500 MT/s) per lane. The combined test reached 8.0 GT/s (8,000 MT/s) on two cards and 5.0 GT/s (5,000 MT/s) on the upstream-limited card. These are raw per-lane link rates, not application bandwidth.
+| GPU BDF | SMs (stock → unlock) | PCIe link (stock → unlock) | FP32 TFLOPS (stock → unlock) | DP4A TIOP/s (stock → unlock) |
+|---|---:|---|---:|---:|
+| `0000:03:00.0` | 56 → 58 | Gen1 x16 → Gen3 x16 | 0.419 → 13.783 | 1.649 → 43.857 |
+| `0000:04:00.0` | 56 → 60 | Gen1 x16 → Gen3 x16 | 0.417 → 14.132 | 1.649 → 44.394 |
+| `0000:06:00.0` | 56 → 60 | Gen1 x1 → Gen2 x1 | 0.427 → 14.465 | 1.690 → 46.013 |
+| Mean | — | — | 0.421 → 14.127 (+3,256%) | 1.663 → 44.755 (+2,592%) |
 
-| GPU BDF | SMs | PCIe link | Rate per lane | 56-SM compute-unlocked baseline | Combined median | Change |
-|---|---:|---|---|---:|---:|---:|
-| `0000:03:00.0` | 58 | Gen3 x16 | 8.0 GT/s / 8,000 MT/s | 12.285 TFLOPS | 12.757 TFLOPS | +3.84% |
-| `0000:04:00.0` | 60 | Gen3 x16 | 8.0 GT/s / 8,000 MT/s | 12.004 TFLOPS | 12.667 TFLOPS | +5.52% |
-| `0000:06:00.0` | 60 | Gen2 x1 | 5.0 GT/s / 5,000 MT/s | 12.854 TFLOPS | 13.535 TFLOPS | +5.30% |
-| Mean | — | — | — | 12.381 TFLOPS | 12.986 TFLOPS | +4.89% |
-
-The `0000:06:00.0` upstream port supports only Gen2 x1. The SMID probe found 58, 60, and 60 unique SMIDs. The FMA probe found zero mismatches.
-
-The +4.89% mean is incremental over an already compute-unlocked 56-SM baseline. It is not the total gain from fully stock to the combined path.
+The test used three CMP 50HX cards, NVIDIA 610.43.03, kernel `7.2.9-cmp50hx`, and ProjectPhysX OpenCL-Benchmark at commit `088a4533ab92df18173ba73fa576b3e15d09a16d`. See the [full test method and PCIe notes](docs/LINUX-GEN3.md#full-stock-to-full-unlock-opencl-test).
 
 ## Quick install
 
