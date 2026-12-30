@@ -237,6 +237,30 @@ static int link_speed_gen(const char *bdf)
     return 0;
 }
 
+static int get_device_minor(const char *bdf, uint32_t *minor)
+{
+    char path[256];
+    char line[128];
+    FILE *f;
+    unsigned value;
+
+    /* RM deviceInstance can differ from the Linux /dev/nvidia minor. */
+    snprintf(path, sizeof(path),
+             "/proc/driver/nvidia/gpus/%s/information", bdf);
+    f = fopen(path, "r");
+    if (f == NULL)
+        return -1;
+    while (fgets(line, sizeof(line), f) != NULL) {
+        if (sscanf(line, "Device Minor: %u", &value) == 1) {
+            fclose(f);
+            *minor = value;
+            return 0;
+        }
+    }
+    fclose(f);
+    return -1;
+}
+
 static int print_rm_link(int fd, uint32_t hClient, uint32_t hSub)
 {
     uint32_t buf[1 + 0x34 * 2];
@@ -373,7 +397,7 @@ int main(int argc, char **argv)
         uint32_t id = ids[i];
         uint32_t idinfo[10];
         uint32_t pciinfo[3];
-        uint32_t dev_inst, sub_inst, domain, bus, slot;
+        uint32_t dev_inst, sub_inst, dev_minor, domain, bus, slot;
         char bdf[32];
         uint32_t hDev = 0, hSub = 0;
         uint32_t devparams[14];
@@ -410,6 +434,11 @@ int main(int argc, char **argv)
         slot = get16(((const uint8_t *)pciinfo) + 10);
         snprintf(bdf, sizeof(bdf), "%04x:%02x:%02x.0",
                  domain, bus, slot);
+        if (get_device_minor(bdf, &dev_minor) != 0) {
+            fprintf(stderr, "GPU 0x%x BDF %s has no NVIDIA device minor\n",
+                    id, bdf);
+            continue;
+        }
 
         if (have_select &&
             (domain != want_domain || bus != want_bus ||
@@ -417,9 +446,9 @@ int main(int argc, char **argv)
             continue;
 
         found = 1;
-        printf("GPU id=0x%x bdf=%s devInst=%u subInst=%u\n",
-               id, bdf, dev_inst, sub_inst);
-        snprintf(devpath, sizeof(devpath), "/dev/nvidia%u", dev_inst);
+        printf("GPU id=0x%x bdf=%s devInst=%u subInst=%u minor=%u\n",
+               id, bdf, dev_inst, sub_inst, dev_minor);
+        snprintf(devpath, sizeof(devpath), "/dev/nvidia%u", dev_minor);
         devfd = open(devpath, O_RDWR | O_CLOEXEC);
         if (devfd < 0) {
             fprintf(stderr, "  open %s: %s\n", devpath, strerror(errno));

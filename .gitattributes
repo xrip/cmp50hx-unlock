@@ -2,3 +2,4 @@ decompil/gsp_tu10x_610.43.03.elf.i64 filter=lfs diff=lfs merge=lfs -text
 
 *.sh text eol=lf
 *.patch text eol=lf
+linux-gen3/* text eol=lf

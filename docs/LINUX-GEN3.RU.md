@@ -104,7 +104,10 @@ LnkCap2: Supported Link Speeds: 2.5-8GT/s ...
 ```
 
 Если `LnkCap` показывает `5GT/s`, а `LnkCap2` только `2.5-5GT/s`, сначала
-исправь BIOS: через Gen2-only root-порт userspace не сможет поднять Gen3.
+исправь BIOS для этого порта: через Gen2-only root-порт userspace не сможет
+поднять Gen3. Тренер отдельно проверяет возможности GPU и upstream-порта.
+Если хотя бы одна сторона ограничивает карту Gen2, тренер пишет `CAP_LIMIT`,
+оставляет эту карту на Gen2 и продолжает обучение Gen3-capable карт.
 
 ### 2. Gen3 UEFI-payload
 
@@ -245,14 +248,20 @@ sudo reboot
 
 1. загрузить или дождаться NVIDIA-драйвера и всех трёх CMP 50HX;
 2. дождаться, пока все GPU покажут `P8` от idle-governor;
-3. если все линки уже Gen3 — только защёлкнуть `TLS=3`, не опуская линк;
+3. если каждый линк уже достиг своего поддерживаемого целевого поколения,
+   защёлкнуть соответствующий `TLS`, не опуская линк (Gen3, если обе стороны
+   поддерживают Gen3, или Gen2 при ограничении со стороны GPU/root-порта);
 4. иначе для каждой GPU:
    - `SET_PCIE_SPEED(2)` → `status=0x0`, линк `5.0 GT/s x16`;
-   - `SET_PCIE_SPEED(3)` → `status=0x40` (ожидаемо), линк остаётся Gen2;
+   - на Gen3-capable пути `SET_PCIE_SPEED(3)` → `status=0x40` (ожидаемо),
+     линк остаётся Gen2;
+   - пропустить Gen3-запрос, если GPU или upstream-порт заявляет только Gen2;
    - запустить `CMP50_PCIE_GEN=3 /usr/local/sbin/cmp50hx-gen3`;
-   - выставить `TLS=3` на GPU и upstream-порту;
-5. записать `PASS, link at 8.0 GT/s PCIe` для каждой GPU и
-   `PASS_GEN3_TRAINED`;
+   - выставить `TLS=3` на Gen3-capable GPU/upstream-порту или `TLS=2` на
+     Gen2-capped пути;
+5. записать `PASS, link at 8.0 GT/s PCIe` для Gen3-линков, `CAP_LIMIT` для
+   Gen2-capped линков и `PASS_GEN3_TRAINED`, если каждая карта достигла своего
+   поддерживаемого целевого поколения;
 6. при наличии запустить `llama-server.service` и дождаться HTTP 200.
 
 Успешный журнал выглядит так (время и PID различаются):
@@ -269,6 +278,11 @@ cmp50hx-gen3-train: 0000:03:00.0: PASS, link at 8.0 GT/s PCIe (upstream Gen3 x16
 cmp50hx-gen3-train: PASS_GEN3_TRAINED: all 3 CMP 50HX cards at Gen3
 cmp50hx-gen3-train: llama-server.service active; http://127.0.0.1:8080/health -> 200
 ```
+
+На хосте с разными возможностями портов Gen2-capped карта не заставляет
+тренер снижать скорость другой карты, достигшей Gen3. Сервис пишет
+`CAP_LIMIT` для ограниченной карты и оставляет её на поддерживаемых Gen2 и
+ширине.
 
 Проверка сервиса:
 

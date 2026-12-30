@@ -89,6 +89,32 @@ upstream_of() {
     basename "$(dirname "$path")"
 }
 
+max_gen() {
+    local cap
+    cap=$(setpci -s "$1" CAP_EXP+0c.L 2>/dev/null) || {
+        echo 0
+        return 1
+    }
+    [[ "$cap" =~ ^[0-9a-fA-F]{8}$ ]] || {
+        echo 0
+        return 1
+    }
+    echo $(( 0x$cap & 0xf ))
+}
+
+target_gen_for() {
+    local gpu_cap up up_cap
+    gpu_cap=$(max_gen "$1") || return 1
+    up=$(upstream_of "$1") || return 1
+    up_cap=$(max_gen "$up") || return 1
+    (( gpu_cap > 0 && up_cap > 0 )) || return 1
+    if (( gpu_cap < up_cap )); then
+        echo "$gpu_cap"
+    else
+        echo "$up_cap"
+    fi
+}
+
 set_tls() {
     local bdf="$1" gen="$2" cur value
     cur=$(setpci -s "$bdf" CAP_EXP+30.W 2>/dev/null) || return 1
@@ -153,6 +179,11 @@ wait_for_p8() {
 train_gen2() {
     local bdf attempt gen ok
     for bdf in "${BDFS[@]}"; do
+        gen=$(link_gen "$bdf")
+        if (( gen >= 3 )); then
+            log "$bdf: already at Gen$gen; skipping RM Gen2 downshift"
+            continue
+        fi
         ok=0
         for attempt in 1 2 3; do
             log "$bdf: RM SET_PCIE_SPEED(2), attempt $attempt"
@@ -175,8 +206,20 @@ train_gen2() {
 }
 
 prime_gen3_target() {
-    local bdf gen
+    local bdf gen gpu_cap up up_cap
     for bdf in "${BDFS[@]}"; do
+        up=$(upstream_of "$bdf") || return 1
+        gpu_cap=$(max_gen "$bdf") || gpu_cap=0
+        up_cap=$(max_gen "$up") || up_cap=0
+        if (( gpu_cap < 3 || up_cap < 3 )); then
+            log "$bdf: GPU max Gen$gpu_cap, upstream $up max Gen$up_cap; skipping RM Gen3 request"
+            continue
+        fi
+        gen=$(link_gen "$bdf")
+        if (( gen >= 3 )); then
+            log "$bdf: already at Gen$gen; skipping RM Gen3 request"
+            continue
+        fi
         log "$bdf: requesting Gen3 target via RM SET_PCIE_SPEED(3)"
         if "$RM_TOOL" --bdf "$bdf" --speed 3 >/dev/null 2>&1; then
             gen=$(link_gen "$bdf")
@@ -199,7 +242,7 @@ prime_gen3_target() {
 }
 
 train_gen3() {
-    local tmp rc bdf up gpu_gen up_gen gpu_width up_width
+    local tmp rc bdf up target gpu_cap up_cap gpu_gen up_gen gpu_width up_width
     tmp=$(mktemp) || return 1
     log "running fork policy/retrain helper with CMP50_PCIE_GEN=3"
     timeout "$POLICY_TIMEOUT_SEC" env CMP50_PCIE_GEN=3 "$POLICY_TOOL" 2>&1 | tee "$tmp"
@@ -212,8 +255,13 @@ train_gen3() {
 
     for bdf in "${BDFS[@]}"; do
         up=$(upstream_of "$bdf") || { rm -f "$tmp"; return 1; }
-        if ! set_tls "$bdf" 3 || ! set_tls "$up" 3; then
-            log "ERROR: failed to latch Target Link Speed 3 on $bdf/$up"
+        target=$(target_gen_for "$bdf") || {
+            log "ERROR: cannot read link capability for $bdf/$up"
+            rm -f "$tmp"
+            return 1
+        }
+        if ! set_tls "$bdf" "$target" || ! set_tls "$up" "$target"; then
+            log "ERROR: failed to latch Target Link Speed $target on $bdf/$up"
             rm -f "$tmp"
             return 1
         fi
@@ -222,71 +270,95 @@ train_gen3() {
 
     for bdf in "${BDFS[@]}"; do
         up=$(upstream_of "$bdf") || { rm -f "$tmp"; return 1; }
+        target=$(target_gen_for "$bdf") || { rm -f "$tmp"; return 1; }
         gpu_gen=$(link_gen "$bdf")
         up_gen=$(link_gen "$up")
         gpu_width=$(link_width "$bdf")
         up_width=$(link_width "$up")
-        if (( gpu_gen < 3 || up_gen < 3 || gpu_width <= 0 || up_width <= 0 )); then
-            log "ERROR: $bdf not at Gen3 after retrain: gpu=Gen$gpu_gen x$gpu_width upstream=Gen$up_gen x$up_width"
+        gpu_cap=$(max_gen "$bdf") || gpu_cap=0
+        up_cap=$(max_gen "$up") || up_cap=0
+        if (( gpu_gen < target || up_gen < target || gpu_width <= 0 || up_width <= 0 )); then
+            log "ERROR: $bdf below target Gen$target after retrain: gpu=Gen$gpu_gen x$gpu_width upstream=Gen$up_gen x$up_width"
             rm -f "$tmp"
             return 1
         fi
-        log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (upstream Gen$up_gen x$up_width, target TLS=3)"
+        if (( target >= 3 )); then
+            log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (upstream Gen$up_gen x$up_width, target TLS=3)"
+        else
+            log "$bdf: CAP_LIMIT, link at Gen$gpu_gen x$gpu_width (GPU max Gen$gpu_cap, upstream $up max Gen$up_cap x$up_width)"
+        fi
     done
     rm -f "$tmp"
     return 0
 }
 
-all_links_gen3() {
-    local bdf up gpu_gen up_gen gpu_width up_width
+all_links_at_target() {
+    local bdf up target gpu_gen up_gen gpu_width up_width
     for bdf in "${BDFS[@]}"; do
         up=$(upstream_of "$bdf") || return 1
+        target=$(target_gen_for "$bdf") || return 1
         gpu_gen=$(link_gen "$bdf")
         up_gen=$(link_gen "$up")
         gpu_width=$(link_width "$bdf")
         up_width=$(link_width "$up")
-        (( gpu_gen >= 3 && up_gen >= 3 && gpu_width > 0 && up_width > 0 )) || return 1
+        (( gpu_gen >= target && up_gen >= target && gpu_width > 0 && up_width > 0 )) || return 1
     done
     return 0
 }
 
-report_already_gen3() {
-    local bdf up gpu_gen up_gen gpu_width up_width
+report_links_at_target() {
+    local bdf up target gpu_cap up_cap gpu_gen up_gen gpu_width up_width
     for bdf in "${BDFS[@]}"; do
         up=$(upstream_of "$bdf") || return 1
-        set_tls "$bdf" 3 || return 1
-        set_tls "$up" 3 || return 1
+        target=$(target_gen_for "$bdf") || return 1
+        set_tls "$bdf" "$target" || return 1
+        set_tls "$up" "$target" || return 1
     done
     sleep 1
     for bdf in "${BDFS[@]}"; do
         up=$(upstream_of "$bdf") || return 1
+        target=$(target_gen_for "$bdf") || return 1
         gpu_gen=$(link_gen "$bdf")
         up_gen=$(link_gen "$up")
         gpu_width=$(link_width "$bdf")
         up_width=$(link_width "$up")
-        (( gpu_gen >= 3 && up_gen >= 3 && gpu_width > 0 && up_width > 0 )) || return 1
-        log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (upstream Gen$up_gen x$up_width, target TLS=3)"
+        gpu_cap=$(max_gen "$bdf") || gpu_cap=0
+        up_cap=$(max_gen "$up") || up_cap=0
+        (( gpu_gen >= target && up_gen >= target && gpu_width > 0 && up_width > 0 )) || return 1
+        if (( target >= 3 )); then
+            log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (upstream Gen$up_gen x$up_width, target TLS=3)"
+        else
+            log "$bdf: CAP_LIMIT, link at Gen$gpu_gen x$gpu_width (GPU max Gen$gpu_cap, upstream $up max Gen$up_cap x$up_width)"
+        fi
     done
     return 0
 }
 
 fallback_gen2() {
-    local bdf up gpu_gen up_gen ok=1
+    local bdf up gpu_gen up_gen target ok=1
     if ! train_gen2; then
         return 1
     fi
     for bdf in "${BDFS[@]}"; do
         up=$(upstream_of "$bdf") || return 1
-        set_tls "$bdf" 2 || return 1
-        set_tls "$up" 2 || return 1
+        gpu_gen=$(link_gen "$bdf")
+        if (( gpu_gen >= 3 )); then
+            target=3
+        else
+            target=2
+        fi
+        set_tls "$bdf" "$target" || return 1
+        set_tls "$up" "$target" || return 1
     done
     sleep 1
     for bdf in "${BDFS[@]}"; do
         up=$(upstream_of "$bdf") || return 1
         gpu_gen=$(link_gen "$bdf")
         up_gen=$(link_gen "$up")
-        if (( gpu_gen >= 2 && up_gen >= 2 )); then
-            log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (Gen2 fallback)"
+        if (( gpu_gen >= 3 && up_gen >= 3 )); then
+            log "$bdf: PASS, Gen3 link preserved at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null)"
+        elif (( gpu_gen >= 2 && up_gen >= 2 )); then
+            log "$bdf: PASS, link at $(cat "/sys/bus/pci/devices/$bdf/current_link_speed" 2>/dev/null) (Gen2 fallback/limit)"
         else
             log "ERROR: $bdf Gen2 fallback failed: gpu=Gen$gpu_gen upstream=Gen$up_gen"
             ok=0
@@ -349,10 +421,10 @@ fi
 log "all GPUs are in P8"
 sleep 5
 
-if all_links_gen3; then
-    log "all links are already Gen3; leaving them up without an RM downshift"
-    if report_already_gen3; then
-        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at Gen3"
+if all_links_at_target; then
+    log "all links are already at their upstream-supported target; leaving them up without an RM downshift"
+    if report_links_at_target; then
+        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at their supported target"
         start_llama
         exit $?
     fi
@@ -362,7 +434,7 @@ fi
 for attempt in 1 2; do
     log "Gen3 training attempt $attempt"
     if train_gen2 && prime_gen3_target && train_gen3; then
-        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at Gen3"
+        log "PASS_GEN3_TRAINED: all ${#BDFS[@]} CMP 50HX cards at their supported target"
         if start_llama; then
             exit 0
         fi
@@ -375,7 +447,7 @@ done
 
 log "WARNING: Gen3 training failed after 2 attempts; falling back to Gen2"
 if fallback_gen2; then
-    log "FALLBACK_GEN2: all cards at Gen2"
+    log "FALLBACK_GEN2: cards without a trained Gen3 link are at Gen2; successful Gen3 links are preserved"
     if start_llama; then
         exit 0
     fi

@@ -104,8 +104,10 @@ LnkCap2: Supported Link Speeds: 2.5-8GT/s ...
 ```
 
 If `LnkCap` says `5GT/s` or `LnkCap2` only advertises `2.5-5GT/s`, fix BIOS
-before going further; userspace cannot train Gen3 through a Gen2-only root
-port.
+before going further on that port; userspace cannot train Gen3 through a
+Gen2-only root port. The trainer checks the GPU and upstream capabilities per
+card. If either side caps a card at Gen2, it logs `CAP_LIMIT`, leaves that card
+at Gen2, and continues to train Gen3-capable cards.
 
 ### 2. Gen3 UEFI payload
 
@@ -247,14 +249,20 @@ sudo reboot
 
 1. load or wait for the NVIDIA driver and all three CMP 50HX devices;
 2. wait for all GPUs to report `P8` from the idle governor;
-3. if every link is already Gen3, only latch `TLS=3` and do not downshift;
+3. if every link is already at its per-card supported target, latch that
+   target and do not downshift (Gen3 where both sides support it, Gen2 where
+   the GPU or upstream port caps the link);
 4. otherwise, for each GPU:
    - `SET_PCIE_SPEED(2)` → `status=0x0`, link `5.0 GT/s x16`;
-   - `SET_PCIE_SPEED(3)` → `status=0x40` (expected), link stays Gen2;
+   - on a Gen3-capable path, `SET_PCIE_SPEED(3)` → `status=0x40` (expected),
+     link stays Gen2;
+   - skip the Gen3 request when the GPU or upstream port advertises only Gen2;
    - run `CMP50_PCIE_GEN=3 /usr/local/sbin/cmp50hx-gen3`;
-   - set `TLS=3` on GPU and upstream port;
-5. log `PASS, link at 8.0 GT/s PCIe` for every GPU and
-   `PASS_GEN3_TRAINED`;
+   - set `TLS=3` on Gen3-capable GPU and upstream ports, or `TLS=2` on a
+     Gen2-capped path;
+5. log `PASS, link at 8.0 GT/s PCIe` for Gen3 links, `CAP_LIMIT` for
+   Gen2-capped links, and `PASS_GEN3_TRAINED` when every card reaches its
+   supported target;
 6. optionally start `llama-server.service` and wait for HTTP 200.
 
 A successful journal looks like this (timestamps and PID vary):
@@ -271,6 +279,10 @@ cmp50hx-gen3-train: 0000:03:00.0: PASS, link at 8.0 GT/s PCIe (upstream Gen3 x16
 cmp50hx-gen3-train: PASS_GEN3_TRAINED: all 3 CMP 50HX cards at Gen3
 cmp50hx-gen3-train: llama-server.service active; http://127.0.0.1:8080/health -> 200
 ```
+
+On a mixed-capability host, a Gen2-capped card does not cause the trainer to
+downshift another card that reached Gen3. The service reports the capped card
+as `CAP_LIMIT` and leaves it at its supported Gen2 speed and width.
 
 Inspect the service:
 
