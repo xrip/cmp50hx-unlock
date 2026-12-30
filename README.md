@@ -6,14 +6,21 @@ This repository builds and installs patched NVIDIA 610.43.03 open kernel modules
 
 ## What do I get?
 
-- Full-speed FP32 and DP4A compute through the repository EFI path.
-- More active SMs through the NVUU all-off TPC path.
-- Automatic per-card PCIe selection. The trainer uses the highest generation that both the GPU and its upstream port support. It falls back when training fails.
-- 16 GiB ReBAR by default, with an optional 32 GiB setting.
-- P2P capability reports `OK` for tested card pairs. We did not run a transfer benchmark.
-- A 56 RT-core report through supported APIs. This does not prove physical RT execution.
+- Performance unlock: full-speed FP32 and DP4A on active SMs.
+- TPC unlock: the NVUU all-off path can expose healthy disabled TPCs. The tested cards reported 58 to 60 SM.
+- PCIe unlock: the trainer selects the highest generation that the GPU and upstream port both support. It checks training per card and falls back when needed.
+- ReBAR: 16 GiB by default, with an optional 32 GiB setting.
+- 20 GB boards: the driver supports dynamic WPR ranges and passed tests with four 20 GB cards.
+- P2P: the driver reports `OK` for tested card pairs. We did not run a transfer benchmark.
+- RT count: supported APIs report 56 RT cores. The tested CMP path does not execute RT instructions.
 
-## Maximum supported results
+### Other items
+
+- The CUDA profiler gate patch builds, but it has no live test with a stock profiler.
+- The display-output probe is optional and experimental.
+- The idle governor and `cmp-tune` profiles manage power and clocks. They do not unlock hardware.
+
+## Maximum SM count and PCIe speed
 
 The full TU102 design contains 72 SM. NVIDIA's [Turing whitepaper](https://images.nvidia.com/aem-dam/en-zz/Solutions/design-visualization/technologies/turing-architecture/NVIDIA-Turing-Architecture-Whitepaper.pdf) gives this die-level count. It is not a verified CMP 50HX unlock result.
 
