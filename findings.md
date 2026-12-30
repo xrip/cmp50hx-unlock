@@ -1806,6 +1806,32 @@ An in-progress port of the stockflow, PCIe, ReBAR, RT-count, P2P, and high-addre
 
 The 610 IDB at `decompil/gsp_tu10x_610.43.03.elf.i64` covers GSP-RM, not the SEC2 Falcon Booter. NVIDIA 620.70.06 embeds a different TU102 Booter image. The 610 production image is 59136 bytes with SHA-256 `e0f0fc93da097b5b68e5af3adb58b2235ed1fad5fce0b23592d3895af44cb743`. The 620 production image is 59648 bytes with SHA-256 `38fc45e436d1de8ad2f251ed7ec6f3baffcedba219cf86964ccccd8d9a902bf9`.
 
-I extracted and disassembled the 620 debug Booter with `envydis`. Its candidate gadget locations differ from the 610 debug image. A scratch remap built, but it still produced signed Booter error `0x1c` against the production driver. Replacing the 620 Booter with the 610 image passed the Booter call but left WPR2 down under the 620 V1 metadata layout. Neither scratch variant was installed as the final driver.
+I extracted and disassembled the 620 debug Booter with `envydis`. Its candidate gadget locations differ from the 610 debug image. A scratch remap built, but it still produced signed Booter error `0x1c` against the production driver. Replacing the 620 Booter with the 610 image passed the Booter call but left WPR2 down while the 620 V1 metadata handoff was active. The 620 `GspFwWprMetaV1` header says its 256-byte layout matches the original `GspFwWprMeta`; both interfaces use revision 1. The V1 type name alone does not explain this failure. The cause remains unresolved. Neither scratch variant was installed as the final driver.
+
+The 610 IDB also maps firmware status codes to `NV_FWSECLIC` labels in `sub_4E8F238`. Its only caller queries GSP status IDs. This table does not consume SEC2 Booter mailbox0, so it does not identify the Booter error `0x1c`.
 
 Final state after rollback is kernel `7.2.9-cmp50hx`, driver `610.43.03`, all three cards visible, RM issue-rate values full speed, 56 RT cores per card, and Gen2 links x16, x16, and x1. The EFI Boot0004 entry remains first in BootOrder with `fb=20g` for the 20 GiB card's false WPR latch.
+
+## nv-uefi-unlocker v2.3.0-rc6 TU10x SS-only test (2026-12-29)
+
+I generated the release's TU10x `ss` payload for the three-card host. The release archive SHA-256 matched its published `SHA256SUMS` entry. The maker used the installed NVIDIA GSP firmware `610.43.03` in badge mode and wrote only a five-second auto-run plus an Ubuntu chain target to `tx.ini`. No Gen3, TPC, or ReBAR arm was enabled. The one-time EFI application ran from a temporary Boot0005 entry; BootOrder remained unchanged before launch.
+
+The loader attempted all three CMP 50HX cards: `0000:03:00.0`, `0000:04:00.0`, and `0000:06:00.0`. Each per-card log reported `FEAT_PLM=0xffffffff`, `SS0=0x88888888`, `SS1=0x8`, `READOUT_1=0`, and an intact canary after the GOP stage. It logged `TX: multi-GPU pass complete (3 target(s): 3 attempted, 0 skipped)`. The 20 GiB cards ended with `WPR2_LO=0x04fe0000`; the 10 GiB card ended with `WPR2_LO=0x027e0000`.
+
+Linux then loaded the existing patched `610.43.03` modules, which rejected all three handoffs at `CMP50_STOCKFLOW_V551: SIGNED_EXACT_STATE_MISMATCH`. The custom stockflow driver expects its own WPR handoff state. It did not accept the state left by this EFI transaction, so `nvidia-smi` found no devices on that boot. This does not show that the EFI unlock transaction failed; the loader logged success for all three cards before handoff.
+
+I rebooted through the known-good Boot0004 entry. The patched `610.43.03` driver returned with all three cards visible in P8. I removed Boot0005 and the temporary EFI files from the ESP. The original BootOrder is restored. Logs are under `/home/xrip/tmp/nvuu-rc6-test-20261229/` (`loader.log` and `post-rc6-kernel.log`). A follow-up test with an unpatched stock 610 driver is needed to check this loader's OS handoff.
+
+## PR #81 Linux Gen3 activation test (2026-12-30)
+
+PR #81 and the follow-up for per-card link limits are merged locally as `538f660` and `70e4b0b`. The complete patched `610.43.03` module stack built against `7.2.9-cmp50hx`; `nvidia-drm` stayed excluded for this kernel. The module reports `cmp50_pcie_gen3=1`. The Gen3 trainer and RM helper passed shell syntax and `-Werror` compilation checks, and the helper's read-only RM probe found all three GPUs.
+
+The clean-boot service test passed on the links each card and its upstream port support:
+
+- `0000:03:00.0` and upstream `0000:00:02.0` reached `8.0 GT/s x16`. Both report `EqualizationComplete+` and `EqualizationPhase1+`.
+- `0000:04:00.0` and upstream `0000:00:03.0` reached `8.0 GT/s x16`. Both report `EqualizationComplete+` and `EqualizationPhase1+`.
+- `0000:06:00.0` stayed at `5.0 GT/s x1`. Its upstream port `0000:00:1c.0` advertises only `5 GT/s x1`.
+
+The trainer reports `CAP_LIMIT` for `0000:06:00.0` and preserves the two Gen3 links. The service reports `PASS_GEN3_TRAINED` because every card reached its GPU/upstream-supported target. The service is enabled, `cmp50hx-gen2.service` is disabled, all cards idle at P8, and the current module version is `610.43.03`. No NVRM Xid or AER error appeared on the tested links.
+
+Two integration issues found during the test are fixed. Windows checkout line endings broke the extensionless shell script's shebang, so `.gitattributes` now keeps `linux-gen3/*` as LF. RM device instances can differ from Linux `/dev/nvidiaN` minors, so the RM helper reads the Linux minor by BDF before it opens the device node. The final service run and RM probe passed with these fixes. Artifacts are under `/home/xrip/tmp/pr81-review-20261230/` (`final-service.log`, `final-kernel.log`, `final-lspci.txt`, `final-rm-info.log`, and `final-nvidia-smi.csv`).
