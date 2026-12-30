@@ -1,5 +1,7 @@
 # CMP 50HX unlock
 
+**FP32 SGEMM gain: up to +5.52% over the 56-SM baseline, averaging +4.89% across three cards at 170 W.**
+
 ## What is this?
 
 This repository builds and installs patched NVIDIA 610.43.03 open kernel modules for CMP 50HX cards with TU102 GPUs. It also contains EFI unlock tools and Linux PCIe trainers.
