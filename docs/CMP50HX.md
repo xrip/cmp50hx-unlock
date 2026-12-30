@@ -3007,9 +3007,9 @@ The two x16 cards reached Gen3 x16. The third card reached Gen2 x1 because its
 upstream port advertises Gen2 x1. The boot trainer reported
 `PASS_GEN3_TRAINED` for all three cards at their supported link speeds.
 
-The combined FP32 SGEMM test measured a mean of `12.986 TFLOPS`. The locked
-56-SM baseline measured `12.381 TFLOPS` under the same 170 W limit. The full
-per-card results and test method are in
+The combined FP32 SGEMM test measured a mean of `12.986 TFLOPS`. The
+compute-unlocked 56-SM baseline measured `12.381 TFLOPS` under the same 170 W
+limit. The full per-card results and test method are in
 [`LINUX-GEN3.md`](LINUX-GEN3.md#combined-tpc-and-pcie-validation).
 
 The live module reload failed during GSP boot. The test passed after the

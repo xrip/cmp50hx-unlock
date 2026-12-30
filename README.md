@@ -1,6 +1,7 @@
 # CMP 50HX unlock
+**Measured vs fully locked stock: +3,064% FP32 and +2,741% DP4A with the standard EFI unlock.**
 
-**FP32 SGEMM gain: up to +5.52% over the 56-SM baseline, averaging +4.89% across three cards at 170 W.**
+That single-card OpenCL A/B measured FP32 from 0.427 to 13.512 TFLOPS and DP4A from 1.689 to 47.984 TIOP/s. It used the repository EFI path. It did not use NVUU all-off. We do not have a same-benchmark fully-stock result for the combined TPC and Gen3 path. See the [stock-to-EFI A/B report](efi-unlock/runs/20260910-ab-stock-vs-efi.md).
 
 ## What is this?
 
@@ -32,9 +33,11 @@ The Linux trainer chooses the maximum PCIe generation that both sides advertise.
 
 ## Measured on one test system
 
+This SGEMM table measures the TPC increment over an already compute-unlocked 56-SM baseline. It is not a fully stock-to-combined comparison.
+
 The test used three CMP 50HX cards, NVIDIA 610.43.03, kernel 7.2.9-cmp50hx, and a 170 W power limit. The benchmark used FP32 SGEMM at N=8192.
 
-| GPU BDF | SMs | PCIe link | Locked baseline | Combined median | Change |
+| GPU BDF | SMs | PCIe link | 56-SM compute-unlocked baseline | Combined median | Change |
 |---|---:|---|---:|---:|---:|
 | `0000:03:00.0` | 58 | Gen3 x16 | 12.285 TFLOPS | 12.757 TFLOPS | +3.84% |
 | `0000:04:00.0` | 60 | Gen3 x16 | 12.004 TFLOPS | 12.667 TFLOPS | +5.52% |
@@ -42,6 +45,8 @@ The test used three CMP 50HX cards, NVIDIA 610.43.03, kernel 7.2.9-cmp50hx, and 
 | Mean | — | — | 12.381 TFLOPS | 12.986 TFLOPS | +4.89% |
 
 The `0000:06:00.0` upstream port supports only Gen2 x1. The SMID probe found 58, 60, and 60 unique SMIDs. The FMA probe found zero mismatches.
+
+The +4.89% mean is incremental over an already compute-unlocked 56-SM baseline. It is not the total gain from fully stock to the combined path.
 
 ## Quick install
 

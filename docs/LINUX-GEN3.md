@@ -29,9 +29,9 @@ The upstream port for `0000:06:00.0` advertises Gen2 x1. The trainer marked that
 
 The SMID probe found 58, 60, and 60 unique SMIDs. The FMA probe passed with zero mismatches.
 
-The FP32 SGEMM test used a 170 W power limit, N=8192, six warmup calls, and five measured batches of three calls. The locked baseline had 56 SMs on each card.
+The FP32 SGEMM test used a 170 W power limit, N=8192, six warmup calls, and five measured batches of three calls. The baseline already had compute throttling removed and 56 SMs on each card.
 
-| GPU BDF | Locked baseline | Combined path | Change |
+| GPU BDF | 56-SM compute-unlocked baseline | Combined path | Change |
 |---|---:|---:|---:|
 | `0000:03:00.0` | 12.285 TFLOPS | 12.757 TFLOPS | +3.84% |
 | `0000:04:00.0` | 12.004 TFLOPS | 12.667 TFLOPS | +5.52% |
@@ -39,6 +39,8 @@ The FP32 SGEMM test used a 170 W power limit, N=8192, six warmup calls, and five
 | Mean | 12.381 TFLOPS | 12.986 TFLOPS | +4.89% |
 
 One measured batch for `0000:03:00.0` was 3.633 TFLOPS. Its other four batches ranged from 12.664 to 12.813 TFLOPS. The median was 12.757 TFLOPS, and the result check passed.
+
+The table measures the TPC increment over a 56-SM compute-unlocked baseline. It does not measure the total gain from fully stock to the combined NVUU TPC and Gen3 state.
 
 ## Validated configuration and result
 
