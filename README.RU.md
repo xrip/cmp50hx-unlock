@@ -19,6 +19,7 @@
 - Карты на 20 GB: драйвер использует динамические диапазоны WPR и прошёл проверку с четырьмя картами на 20 GB.
 - P2P: `nvidia-smi` сообщает `OK` для каждой пары карт на тестовом хосте. Скорость передачи между картами не измерялась.
 - Отчёт RT-ядер: поддерживаемые API показывают 56 RT-ядер. Проверенный CMP-маршрут не исполняет RT-инструкции.
+- NVDEC/NVENC: опциональный pre-OS второй этап включает единственные NVDEC0 и NVENC0 на TU102 после загрузки NVUU all-gates. См. [руководство](docs/NVDEC_NVENC_UNLOCK.md).
 
 ### Другие элементы
 
@@ -70,13 +71,24 @@ Linux-тренер выбирает максимальное поколение 
 
 Используйте [последний Windows-релиз](../../releases/latest). Совместный NVUU TPC и Linux PCIe маршрут не проверялся на Windows.
 
+### Опционально: активация NVDEC/NVENC
+
+На TU102 один NVDEC и один NVENC. На стоковой CMP 50HX оба запрещены через
+fuse-shadow; второй EFI-этап `codec-fuse/` снимает эти биты после загрузки
+NVUU с `tpc_unlock=all-off`. Этап не устанавливается автоматически через
+`install.sh`: сначала установи NVUU, затем собери и разверни
+`codec-fuse/50HXCODEC.EFI` и укажи его в `chain_target` файла `tx.ini`.
+Инструкция, проверки безопасности, валидация и чистые замеры:
+[docs/NVDEC_NVENC_UNLOCK.md](docs/NVDEC_NVENC_UNLOCK.md).
+
 ## Подробные документы
 
-- [Совместный TPC и PCIe маршрут в Linux](docs/LINUX-GEN3.RU.md#combined-tpc-and-pcie-validation)
+- [Совместный TPC и PCIe маршрут в Linux](docs/LINUX-GEN3.RU.md#совместная-проверка-tpc-и-pcie)
 - [История патчей и доказательства](docs/CMP50HX.md)
 - [Исследования SM и fuse](findings.md)
 - [EFI-разблокировка репозитория](efi-unlock/README.md)
 - [Поддержка карт 20 GB](docs/20GB_RU.md)
 - [Настройка P2P](docs/P2P.md)
+- [Активация NVDEC/NVENC](docs/NVDEC_NVENC_UNLOCK.md)
 - [Исходники патчей](patches/cmp50hx/)
 - [English README](README.md)

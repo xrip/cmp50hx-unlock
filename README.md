@@ -22,6 +22,7 @@ This repository builds and installs patched NVIDIA 610.43.03 open kernel modules
 - 20 GB boards: the driver supports dynamic WPR ranges and passed tests with four 20 GB cards.
 - P2P: `nvidia-smi` reports `OK` for every peer pair on the test host. We did not measure peer transfer speed.
 - RT count: supported APIs report 56 RT cores. The tested CMP path does not execute RT instructions.
+- NVDEC/NVENC: an optional pre-OS second stage activates the single NVDEC0 and NVENC0 on TU102 after an NVUU all-gates boot. See the [NVDEC/NVENC guide](docs/NVDEC_NVENC_UNLOCK.md).
 
 ### Other items
 
@@ -73,6 +74,16 @@ The source installer includes the guarded TPC handoff and Gen3 RM options. Publi
 
 Use the [latest Windows release](../../releases/latest). The combined NVUU TPC and Linux PCIe path is not verified on Windows.
 
+### Optional NVDEC/NVENC activation
+
+TU102 has one NVDEC and one NVENC. A stock CMP 50HX masks both in fuse-shadow
+registers; the `codec-fuse/` second-stage EFI clears those bits after an NVUU
+`tpc_unlock=all-off` boot. This stage is not installed automatically by
+`install.sh`: install NVUU first, build and deploy `codec-fuse/50HXCODEC.EFI`,
+and point `chain_target` in `tx.ini` to it. Instructions, safety gates,
+validation and clean benchmark results:
+[docs/NVDEC_NVENC_UNLOCK.md](docs/NVDEC_NVENC_UNLOCK.md).
+
 ## Detailed documents
 
 - [Combined Linux TPC and PCIe procedure](docs/LINUX-GEN3.md#combined-tpc-and-pcie-validation)
@@ -81,5 +92,6 @@ Use the [latest Windows release](../../releases/latest). The combined NVUU TPC a
 - [Repository EFI unlock](efi-unlock/README.md)
 - [20 GB card support](docs/20GB.md)
 - [P2P setup](docs/P2P.md)
+- [NVDEC/NVENC activation](docs/NVDEC_NVENC_UNLOCK.md)
 - [Patch source](patches/cmp50hx/)
 - [Russian README](README.RU.md)

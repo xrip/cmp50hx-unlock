@@ -24,6 +24,14 @@ trains the card at PCIe Gen2 x4. A clean package build survived a cold boot,
 passed every live check, and doubled measured host-transfer bandwidth without
 a compute or VRAM-bandwidth regression.
 
+**Optional NVDEC/NVENC activation:** a separate pre-OS second stage in
+[`codec-fuse/`](../codec-fuse/README.md) runs after NVUU all-gates and clears
+the volatile codec fuse-shadow disables on every `10de:1e09` card. TU102 has
+one NVDEC and one NVENC; both are activated and verified with RM, H.264/HEVC
+NVENC and NVDEC, and measured performance. It is independent of the kernel
+package and does not touch OTP or VBIOS. See
+[`NVDEC_NVENC_UNLOCK.md`](NVDEC_NVENC_UNLOCK.md).
+
 ## Target
 
 The target is PCI ID `10de:1e09`, a Turing `TU102` CMP 50HX with 56 SMs and
@@ -48,9 +56,11 @@ It saves rollback data, does not unload the live driver, and includes one live
 verification command. The full remote build passed on kernel
 `6.8.0-137-generic` on 2026-08-13.
 
-This package does not claim real RT execution, a link wider than x4, display,
-NVDEC, or NVENC. The 56 RT-core value opens the host API only; the physical RT
-execution fuse remains closed.
+This package does not claim real RT execution, a link wider than x4, or
+display. The 56 RT-core value opens the host API only; the physical RT
+execution fuse remains closed. NVDEC/NVENC are not part of this kernel package;
+they are activated by the separate pre-OS
+[`codec-fuse/`](../codec-fuse/README.md) stage after NVUU all-gates.
 
 ### Host ReBAR state
 
