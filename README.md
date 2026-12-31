@@ -21,8 +21,13 @@ This repository builds and installs patched NVIDIA 610.43.03 open kernel modules
 - ReBAR: 16 GiB by default, with an optional 32 GiB setting.
 - 20 GB boards: the driver supports dynamic WPR ranges and passed tests with four 20 GB cards.
 - P2P: `nvidia-smi` reports `OK` for every peer pair on the test host. We did not measure peer transfer speed.
-- RT count: supported APIs report 56 RT cores. The tested CMP path does not execute RT instructions.
-- NVDEC/NVENC: an optional pre-OS second stage activates the single NVDEC0 and NVENC0 on TU102 after an NVUU all-gates boot. See the [NVDEC/NVENC guide](docs/NVDEC_NVENC_UNLOCK.md).
+- RT/TTU: the optional pre-OS second stage enables the hardware RT engines
+  (`OPT_SM_TTU_EN`, `0x21168`) after an NVUU all-gates boot; Vulkan ray-query
+  executes and Blender 4.2 OptiX reaches 94.9% of the public RTX 2080 Ti
+  median at 170 W (99.5% at 225 W). See the [RT guide](docs/RT_UNLOCK.md).
+- NVDEC/NVENC: the same optional pre-OS second stage activates the single
+  NVDEC0 and NVENC0 on TU102 after NVUU. See the
+  [NVDEC/NVENC guide](docs/NVDEC_NVENC_UNLOCK.md).
 
 ### Other items
 
@@ -74,15 +79,31 @@ The source installer includes the guarded TPC handoff and Gen3 RM options. Publi
 
 Use the [latest Windows release](../../releases/latest). The combined NVUU TPC and Linux PCIe path is not verified on Windows.
 
-### Optional NVDEC/NVENC activation
+### Optional NVDEC/NVENC + RT/TTU activation
 
-TU102 has one NVDEC and one NVENC. A stock CMP 50HX masks both in fuse-shadow
-registers; the `codec-fuse/` second-stage EFI clears those bits after an NVUU
-`tpc_unlock=all-off` boot. This stage is not installed automatically by
+TU102 has one NVDEC and one NVENC and the RT/TTU engines. A stock CMP 50HX
+masks them in fuse-shadow registers; the `codec-fuse/` second-stage EFI clears
+the codec bits and, after that codec guard succeeds, writes
+`OPT_SM_TTU_EN=1` (`0x21168`) after the Row-0/1 re-sense performed by NVUU
+with `tpc_unlock=all-off`. This stage is not installed automatically by
 `install.sh`: install NVUU first, build and deploy `codec-fuse/50HXCODEC.EFI`,
-and point `chain_target` in `tx.ini` to it. Instructions, safety gates,
-validation and clean benchmark results:
-[docs/NVDEC_NVENC_UNLOCK.md](docs/NVDEC_NVENC_UNLOCK.md).
+and point `chain_target` in `tx.ini` to it. Instructions, safety gates and
+validation: [docs/NVDEC_NVENC_UNLOCK.md](docs/NVDEC_NVENC_UNLOCK.md) and
+[docs/RT_UNLOCK.md](docs/RT_UNLOCK.md).
+
+RT performance (Blender Benchmark 4.2.0, OptiX, scenes `monster`, `junkshop`,
+`classroom`):
+
+| Configuration | Score | vs RTX 2080 Ti |
+|---|---:|---:|
+| CMP 50 HX, 170 W default (median of 6 runs, 2 per GPU) | 2655.42 | 94.9% |
+| CMP 50 HX, 225 W maximum (median of 3 runs) | 2783.91 | 99.5% |
+| RTX 2080 Ti, public Blender Open Data median, 111 results | 2798.31 | 100% |
+
+The 2080 Ti row is an external public reference, not a local measurement;
+the BOD median is not power-limit normalized (reference VBIOS: 250 W target,
+280 W maximum). The 225 W CMP run was temporary; the cards were restored to
+170 W. Repro: [tools/rt-bench/README.md](tools/rt-bench/README.md).
 
 ## Detailed documents
 
@@ -93,5 +114,6 @@ validation and clean benchmark results:
 - [20 GB card support](docs/20GB.md)
 - [P2P setup](docs/P2P.md)
 - [NVDEC/NVENC activation](docs/NVDEC_NVENC_UNLOCK.md)
+- [RT/TTU activation and comparison](docs/RT_UNLOCK.md)
 - [Patch source](patches/cmp50hx/)
 - [Russian README](README.RU.md)

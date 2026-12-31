@@ -16,6 +16,15 @@ The feature is independent of the kernel patch series: it does not patch the
 NVIDIA driver, does not modify VBIOS, and does not burn any one-time
 programmable (OTP) fuse.
 
+> **Current combined stage:** the production second-stage EFI now also
+> enables hardware RT/TTU after the codec guard succeeds on the same card
+> (`OPT_SM_TTU_EN`, `0x21168`, readback `1`) and writes a separate
+> `50hx_rt_log.txt`. The current reference build is 58,486 bytes with SHA-256
+> `1e63be8a8406872f5b0aac7993ed7b82ce33026e6db8882bf3742d0defcdbe80`;
+> `verify.sh` now requires both codec and RT logs plus RT=1. The codec
+> mechanism, codec-only measurements, and historical transcripts below remain
+> valid for their codec scope; see [RT_UNLOCK.md](RT_UNLOCK.md) for RT.
+
 ### Hardware limit: one NVDEC and one NVENC on TU102
 
 The wider disable fields do not represent additional populated engines on this
@@ -290,11 +299,11 @@ sudo apt-get install build-essential gnu-efi
 ./build.sh
 ```
 
-The build creates `50HXCODEC.EFI` (55,739 bytes on the reference build) with
-sha256:
+The current combined codec+RT build creates `50HXCODEC.EFI` (58,486 bytes on
+the reference build) with sha256:
 
 ```text
-0239f2873dae755a1b145afd2be1b040616bc132d2e2951ade99e6e49afeaa22  50HXCODEC.EFI
+1e63be8a8406872f5b0aac7993ed7b82ce33026e6db8882bf3742d0defcdbe80  50HXCODEC.EFI
 ```
 
 The exact binary hash can vary with the gnu-efi toolchain version; the source
@@ -336,11 +345,13 @@ installed under `/opt/cmp50hx-unlock`, the verifier is also available as
 `--functional` mode). It checks:
 
 - `chain_target` in `tx.ini` points at `\EFI\50HX\50HXUNLK-CODEC.EFI`;
-- the codec EFI exists and the fresh log has one `RESULT PASS` per detected
+- the codec EFI exists and the fresh codec log has one `RESULT PASS` per detected
   `10de:1e09` card, the matching `cards processed: N`, and no `FAIL`/`SKIP`;
+- the fresh RT log has one `RT RESULT PASS` per card and no `FAIL`/`SKIP`;
+  both logs carry `BOOT_EPOCH` compared with `/proc/stat btime` (±300 s);
 - on each card, the six gate/precondition values, exact fuse/status readback
-  `NVDEC=0x6/0x6`, `NVENC=0x0/0x2`, and a live NVDEC0 window that is not the
-  `0xbadf1301` sentinel;
+  `NVDEC=0x6/0x6`, `NVENC=0x0/0x2`, `OPT_SM_TTU_EN=0x1`, and a live NVDEC0
+  window that is not the `0xbadf1301` sentinel;
 - with `--functional`, H.264 and HEVC NVENC encoding and H.264 and HEVC NVDEC
   decoding on every GPU selected by UUID.
 
@@ -442,8 +453,11 @@ reboot. `verify.sh --functional` returned `VERIFY PASS` on all three cards.
 7. **Codec coverage.** The verification covers H.264 and HEVC encode/decode.
    Other APIs (for example CUDA decode interop or application-specific NVENC
    presets) were not exhaustively tested.
-8. **Display/RT are independent.** This activation does not enable display
-   output, ray tracing, extra SMs, or extra memory. Display remains a separate
+8. **Display is independent; RT is a sibling fuse-shadow write.** This codec
+   write itself does not enable display output, extra SMs, or extra memory.
+   The production second-stage EFI additionally writes `OPT_SM_TTU_EN`
+   (`0x21168`) after the codec guard succeeds, which enables hardware RT/TTU;
+   see [RT_UNLOCK.md](RT_UNLOCK.md). Display remains a separate
    hardware/soldering and software experiment.
 
 ## Audit notes and source map

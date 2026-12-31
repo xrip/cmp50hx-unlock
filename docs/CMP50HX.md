@@ -1,21 +1,16 @@
 # CMP 50HX research path
 
 Status: the authenticated stockflow path is now installed and live-tested on a
-CMP 50HX. Full SM and Tensor work is proved. A separate host RT-count patch
-also proved that the zero count is an API exposure gate. A read-only live SM
-trace proves that the first ray-query machine-code group raises warp error 9,
-`INVALID_OPCODE`, at decode, before FECS stalls and reports Xid 109; the
-faulting address latches deterministically at `0x738`/`0x73c` and repeats across
-reboot. As of 2026-08-30, real RT execution is assessed as not achievable by
-any software or firmware path found in this project. The five exact user-space
-DSOs contain a full positive RT compiler path but no proved CMP reject branch;
-forcing the alternate GPUCOMP backend changes no saved pipeline-cache or
-metadata byte. The best
-remaining explanation is a physical RT floorsweep fuse or reset-latched decoder
-state below every writable path reached by the driver, GSP-RM, signed Booter,
-netlist, FECS override, and user-space compiler. This remains an inference, not
-direct electrical proof. See the feasibility assessment below. The compute
-path is unaffected.
+CMP 50HX. Full SM and Tensor work is proved. **RT status update:** the
+historical research record below concluded that real RT was not achievable
+while only direct RT-fuse writes and user-space paths had been tested. That
+conclusion is superseded: the optional second-stage EFI now performs a
+guarded `OPT_SM_TTU_EN` (`0x21168`) write after the NVUU Row-0/1 fuse re-sense
+and leaves hardware RT enabled on every CMP 50HX; ray-query execution and
+reboot persistence are verified. See [RT_UNLOCK.md](RT_UNLOCK.md) for the
+mechanism, guard, benchmarks, and evidence. The RT-hardware sections below
+remain the historical record of the original negative experiments and the
+software-library audit; the compute path is unaffected.
 On 2026-08-13, a board-gated NVIDIA kernel-module change also made the CMP
 BAR1 aperture 16 GiB. The state survived a cold boot and passed the compute,
 Tensor, and OpenCL checks below.
@@ -31,6 +26,15 @@ one NVDEC and one NVENC; both are activated and verified with RM, H.264/HEVC
 NVENC and NVDEC, and measured performance. It is independent of the kernel
 package and does not touch OTP or VBIOS. See
 [`NVDEC_NVENC_UNLOCK.md`](NVDEC_NVENC_UNLOCK.md).
+
+**RT/TTU activation:** the same optional second-stage EFI, after the codec guard
+and readback succeed on a card, writes `OPT_SM_TTU_EN` (`0x21168`, bit 0) to
+readback `1`. NVUU already performs Row-0/1 re-sense in its TPC stage and
+leaves `EN_SW_OVERRIDE=1`. On the reference three-GPU host all cards read `1`
+after the driver loads, Vulkan ray-query passes with correct hit/miss and zero
+Xid/AER, and the state survives normal reboots. The write is fail-closed,
+volatile, and does not touch OTP/VBIOS, `FUSE_WDATA`, or `CMD_WRITE`. See
+[`RT_UNLOCK.md`](RT_UNLOCK.md).
 
 ## Target
 
@@ -113,7 +117,11 @@ This is an R&D project. Each claim uses one of these levels:
 An address found in firmware is not, by itself, proof that a host write is safe
 or that the write changes performance.
 
-## Feasibility assessment for real RT execution, updated 2026-08-30
+## Feasibility assessment for real RT execution (historical, superseded)
+
+> This section records the state before the Row-0/1 re-sense and
+> `OPT_SM_TTU_EN` activation were proved. Its negative conclusion is
+> superseded by [RT_UNLOCK.md](RT_UNLOCK.md).
 
 This section states the current answer to the project's RT-execution goal and
 grades the evidence. Short form: **no software-reachable state has been found
@@ -208,8 +216,9 @@ a physical RT floorsweep fuse sampled by the SM at reset.
 
 ### Conclusion
 
-For a software and firmware unlock, which is the scope of this project, real RT
-execution on CMP 50HX is assessed as **not achievable**: the gate is a
+**Historical conclusion, superseded by [RT_UNLOCK.md](RT_UNLOCK.md):** for a
+software and firmware unlock at the time of this assessment, real RT
+execution on CMP 50HX was assessed as **not achievable**: the gate is a
 hardware decode property fixed by a physical fuse the SM samples at reset, below
 every writable register reached by the driver, GSP-RM, the signed Booter, the
 netlist, FECS feature override, and tested user-space compiler selector. The
@@ -217,7 +226,9 @@ positive goal, 56 reported RT cores with successful RT pipeline construction,
 stops at API exposure and compilation; no RT instruction executes. The only
 ways past it that remain are outside the proved software paths: a real RTX
 TU102 reference to disprove the fuse model, or physical fuse work. Neither is
-a driver change.
+a driver change. Later work found that NVUU's Row-0/1 re-sense makes the
+`OPT_SM_TTU_EN` shadow writable before GSP; the second-stage EFI now activates
+RT/TTU and ray-query executes successfully.
 
 This does not weaken the compute result. Full SM speed, 3584 CUDA cores, 448
 Tensor cores, and the 10 GB layout are unaffected and still pass.
@@ -1992,7 +2003,7 @@ wrappers check the patched hashes. System files stay unchanged.
 |---|---|---|
 | CUDA scalar work | Local stockflow full-speed state is stable | Keep correctness and issue-rate regression tests |
 | Tensor cores | Working: 448 cores and about 107.2 FP16 Tensor TFLOPS | LLM end-to-end tests |
-| RT cores | Count 0 -> 56 exposes ray query; first ray opcode raises SM `INVALID_OPCODE`, then FECS stalls and Xid 109 follows | Find the protected opcode-legality state or override |
+| RT cores | Enabled by the second-stage `OPT_SM_TTU_EN` (`0x21168`) write after NVUU Row-0/1 re-sense; ray-query executes without `INVALID_OPCODE`/Xid 109 | [RT_UNLOCK.md](RT_UNLOCK.md) |
 | 3D APIs | Vulkan device and ray-query feature exposure work with the count patch | Non-RT Vulkan/OpenGL tests; RT waits for the GR fix |
 | PCIe width | Working at x4; bridge maximum is x8; no width override is used | Board inspection and a separate width experiment for anything above x4 |
 | PCIe speed | Working Gen2 after protected TU102 policy setup and bridge retrain; OpenCL transfer bandwidth doubled | Keep cold-boot, Xid/AER, and transfer-bandwidth regression checks |
@@ -2009,13 +2020,13 @@ reports `56` SMs / `3584` CUDA cores / `448` Tensor cores and has a 10 GB
 memory layout, while the missing SMs and memory are physical configuration.
 The useful candidates are therefore:
 
-1. **Real RT execution — highest value and the main target.** The host count
-   override already opens the user-mode API gate, and the card has the RTX
-   Turing GR-netlist values and valid RT context buffers. The first
-   `OpRayQueryInitializeKHR` machine-code group raises SM warp error 9,
-   `INVALID_OPCODE`; FECS stalls later. The next work is to locate the
-   fuse-derived or protected SM/GR field that makes these Turing ray opcodes
-   legal. Patching the later exception or Xid reporter alone is not useful.
+1. **Real RT execution — solved by the second-stage fuse write.** The host
+   count override opens the user-mode API gate; the optional second-stage EFI
+   also writes `OPT_SM_TTU_EN` (`0x21168`) after NVUU Row-0/1 re-sense, which
+   makes the Turing ray opcodes executable. Ray-query, reboot persistence and
+   the RTX 2080 Ti reference comparison are in
+   [RT_UNLOCK.md](RT_UNLOCK.md#performance-benchmarks). Patching the later
+   exception or Xid reporter was not needed.
 2. **CMP profiler compatibility — solved for the tested CUDA 12 tools.** RM
    still reports `CMP_SKU=1`, but private, hash-gated copies now clear the
    product-policy state in CUPTI 12.0.146, Nsight Compute 2022.4.1, and Nsight

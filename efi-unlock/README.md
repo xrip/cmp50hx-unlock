@@ -59,6 +59,7 @@ INT32, and memory bandwidth are not clamped).
 | Feature | EFI unlock | Kernel patches |
 |---|---|---|
 | SM/Tensor compute (SS0/SS1) | **yes** | also yes (redundant) |
+| RT/TTU execution (`OPT_SM_TTU_EN`) | no — handled by the optional second-stage codec+RT EFI after NVUU; see [`../docs/RT_UNLOCK.md`](../docs/RT_UNLOCK.md) | no |
 | RT-core count report (56) | no | patch 02 |
 | 16 GiB BAR1 ReBAR | no | patch 03 |
 | PCIe Gen2 x4 | no — OS-side only (issue #25) | patch 04 / OS-side tooling |

@@ -128,7 +128,7 @@ Result lines in the ESP log (grep `dispprobe`):
 | `shadows NOT-EFFECTIVE` | TU102 shadow offsets differ or PLM path dead → redesign from the snapshot diff, do not blind-retry |
 | `pmgr-devinit FAIL` | PMGR analogue set wrong for TU102 → restore happened; needs TU102 PMGR map |
 | `RESULT READY pdisp-alive classes=0xc5700400...` | **GO**: PDISP silicon revives headless; shadows stay cleared this boot |
-| `RESULT NO-GO pdisp-dead classes=0xbadf....` | shadows cleared but PDISP did not latch (compare the RT-fuse precedent, `docs/CMP50HX.md` feasibility section) |
+| `RESULT NO-GO pdisp-dead classes=0xbadf....` | shadows cleared but PDISP did not latch (compare the historical RT-fuse audit in `docs/CMP50HX.md`; the explicit Row-0/1 re-sense later enabled RT, see `docs/RT_UNLOCK.md`) |
 
 ## Hardware test campaign (2026-12-27/28, agent-driven via WSL interop)
 
