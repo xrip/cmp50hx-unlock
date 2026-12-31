@@ -1,0 +1,16 @@
+#version 460
+layout(local_size_x = 1) in;
+
+layout(set = 0, binding = 0, std430) buffer Out {
+    uint hits;
+    uint misses;
+    uint errors;
+    uint extra;
+} outb;
+
+void main() {
+    outb.hits = 0x12345678u;
+    outb.misses = 0xcafebabeu;
+    outb.errors = 0u;
+    outb.extra = 0x55aa55aau;
+}

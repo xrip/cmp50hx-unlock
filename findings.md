@@ -1,5 +1,12 @@
 # Findings
 
+> **Status note:** this is a chronological research log. Statements that real
+> RT is unavailable describe the state before the Row-0/1 re-sense and the
+> `OPT_SM_TTU_EN` (`0x21168`) fuse-shadow write were proved. The second-stage
+> EFI now enables physical RT/TTU on CMP 50HX together with NVENC/NVDEC;
+> current mechanism, validation, and benchmarks are in
+> [docs/RT_UNLOCK.md](docs/RT_UNLOCK.md).
+
 ## TU102 debug Booter plaintext and native BAR0 read helper (2026-10-09)
 
 The generated 610.43.03 TU102 archive has a real `IMAGE_DBG`, despite the local

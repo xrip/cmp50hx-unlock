@@ -2,6 +2,15 @@
 
 Date: 2026-08-30.
 
+> **Status update:** the negative conclusion below is a historical record of
+> the user-space compiler audit and the pre-activation decoder fault. The
+> physical RT/TTU engines are now activated by the second-stage EFI through a
+> guarded `OPT_SM_TTU_EN` (`0x21168`) fuse-shadow write after the NVUU
+> Row-0/1 re-sense; Vulkan ray-query executes successfully. See
+> [RT_UNLOCK.md](RT_UNLOCK.md). The software-audit findings (no CMP/product
+> reject branch in the mapped DSOs and full positive RT compiler routing)
+> remain valid for that historical scope.
+
 This document is the short, complete map of the NVIDIA user-space libraries
 checked during the CMP 50HX unlock work. It keeps static IDA facts, live GPU
 facts, mock tests, load-only checks, compile-only tests, and open ideas
