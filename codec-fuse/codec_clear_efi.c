@@ -1,15 +1,17 @@
 /*
- * 50HX codec fuse-shadow probe / apply (second stage, runs after NVUU).
+ * 50HX codec + RT/TTU fuse-shadow stage (second stage, runs after NVUU).
  *
- * NVUU (all-gates payload) opens FLOORSWEEP_PLM + PMGR gates and leaves
- * EN_SW_OVERRIDE=1 on every CMP 50HX.  This application clears the
- * OPT_NVDEC_DISABLE / OPT_NVENC_DISABLE shadow bits on all detected
- * 10de:1e09 cards, verifies readback + STATUS, leaves the successful values
- * in place for the OS driver, then chainloads Ubuntu's shim.
+ * NVUU (all-gates payload) performs Row-0/1 re-sense, opens the fuse gates and
+ * leaves EN_SW_OVERRIDE=1 on every CMP 50HX.  This application clears the
+ * OPT_NVDEC_DISABLE / OPT_NVENC_DISABLE shadow bits and then, only after the
+ * codec guard/readback succeeds on the same card, enables OPT_SM_TTU_EN
+ * (BAR0+0x21168, bit 0) = 1.  Both writes are fail-closed, verified by exact
+ * readback and rolled back on mismatch.
  *
  * No OTP burn, no FUSE_WDATA write, no CMD_WRITE, no PCI config writes unless
- * Memory Space decode is off.  The modification is volatile and disappears
- * on power cycle (and is re-applied on every boot through NVUU's chain_target).
+ * Memory Space decode is off.  The modifications are volatile and disappear
+ * on power cycle (and are re-applied on every boot through NVUU's
+ * chain_target).
  */
 #include <efi.h>
 #include <efilib.h>
@@ -18,8 +20,10 @@
 #include <efifs.h>
 #include <efidevp.h>
 #include <stdarg.h>
+#include "rt_shadow_logic.h"
 
 #define CODEC_LOG_PATH L"\\50hx_codec_log.txt"
+#define RT_LOG_PATH L"\\50hx_rt_log.txt"
 
 /* ---------- log to ESP -------------------------------------------------- */
 static EFI_HANDLE g_IH;
@@ -27,7 +31,7 @@ static CHAR16 log_line[512];
 static EFI_GUID li_guid = {0x5B1B31A1,0x9562,0x11D2,{0x8E,0x3F,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
 static EFI_GUID fs_guid = {0x0964E5B22,0x6459,0x11D2,{0x8E,0x39,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
 
-static void log_flush(void)
+static void log_append(const CHAR16 *path, const CHAR16 *line, BOOLEAN console)
 {
     EFI_LOADED_IMAGE *li = NULL;
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs = NULL;
@@ -36,11 +40,15 @@ static void log_flush(void)
     UINTN len = 0;
     char buf[512];
 
-    while (log_line[len] && len < 500) len++;
+    while (line[len] && len < 500) len++;
     if (!len) return;
     for (UINTN i = 0; i < len && i + 1 < sizeof(buf); i++)
-        buf[i] = (char)log_line[i];
+        buf[i] = (char)line[i];
     buf[len] = 0;
+
+    if (console && ST && ST->ConOut)
+        uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut,
+                          (CHAR16 *)line);
 
     if (!BS || !g_IH) return;
     if (EFI_ERROR(uefi_call_wrapper(BS->HandleProtocol, 3, g_IH,
@@ -52,7 +60,7 @@ static void log_flush(void)
         return;
     if (EFI_ERROR(uefi_call_wrapper(fs->OpenVolume, 2, fs, &root)) || !root)
         return;
-    st = uefi_call_wrapper(root->Open, 5, root, &f, CODEC_LOG_PATH,
+    st = uefi_call_wrapper(root->Open, 5, root, &f, (CHAR16 *)path,
                            EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ |
                            EFI_FILE_MODE_WRITE, 0);
     if (!EFI_ERROR(st) && f) {
@@ -64,7 +72,7 @@ static void log_flush(void)
     uefi_call_wrapper(root->Close, 1, root);
 }
 
-static void log_clear(void)
+static void log_clear_path(const CHAR16 *path)
 {
     EFI_LOADED_IMAGE *li = NULL;
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs = NULL;
@@ -81,7 +89,7 @@ static void log_clear(void)
         return;
     if (EFI_ERROR(uefi_call_wrapper(fs->OpenVolume, 2, fs, &root)) || !root)
         return;
-    st = uefi_call_wrapper(root->Open, 5, root, &f, CODEC_LOG_PATH,
+    st = uefi_call_wrapper(root->Open, 5, root, &f, (CHAR16 *)path,
                            EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
     if (!EFI_ERROR(st) && f) {
         uefi_call_wrapper(f->Delete, 1, f);
@@ -89,12 +97,10 @@ static void log_clear(void)
     uefi_call_wrapper(root->Close, 1, root);
 }
 
-static void kprint(const CHAR16 *fmt, ...)
+static void vformat_line(const CHAR16 *fmt, va_list ap)
 {
-    va_list ap;
     UINTN w = 0;
 
-    va_start(ap, fmt);
     while (*fmt && w < 480) {
         if (*fmt == L'\n') {
             log_line[w++] = L'\r';
@@ -144,10 +150,26 @@ static void kprint(const CHAR16 *fmt, ...)
         }
     }
     log_line[w] = 0;
+}
+
+static void kprint(const CHAR16 *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vformat_line(fmt, ap);
     va_end(ap);
-    if (ST && ST->ConOut)
-        uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, log_line);
-    log_flush();
+    log_append(CODEC_LOG_PATH, log_line, TRUE);
+}
+
+static void rprint(const CHAR16 *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vformat_line(fmt, ap);
+    va_end(ap);
+    log_append(RT_LOG_PATH, log_line, FALSE);
 }
 
 /* ---------- PCI config via CF8/CFC ------------------------------------- */
@@ -182,6 +204,74 @@ static inline void wr32(UINT32 base, UINT32 off, UINT32 val)
     __asm__ __volatile__("mfence" ::: "memory");
 }
 
+static UINT64 boot_epoch(void)
+{
+    EFI_TIME t;
+    long long e;
+
+    uefi_call_wrapper(RT->GetTime, 2, &t, NULL);
+    e = rt_epoch_from_efi_time(t.Year, t.Month, t.Day, t.Hour, t.Minute,
+                               t.Second);
+    return e > 0 ? (UINT64)e : 0ULL;
+}
+
+static void rt_process_card(UINT32 base, UINT32 bdf, UINT32 id, int codec_ok)
+{
+    rt_shadow_regs_t r;
+    enum rt_guard_action act;
+    UINT32 readback, restore, after_restore;
+
+    r.id = id;
+    r.en_sw = rd32(base, RT_FUSE_EN_SW_OVERRIDE);
+    r.fuse_wdata = rd32(base, RT_FUSE_WDATA);
+    r.floorsweep_plm = rd32(base, RT_FLOORSWEEP_PLM);
+    r.pmgr_e5c4 = rd32(base, RT_PMGR_E5C4);
+    r.pmgr_e2b0 = rd32(base, RT_PMGR_E2B0);
+    r.pmgr_e2b4 = rd32(base, RT_PMGR_E2B4);
+    r.fuse_ctrl = rd32(base, RT_FUSE_CTRL);
+    r.fuse_debugctrl = rd32(base, RT_FUSE_DEBUGCTRL);
+    r.debugctrl_plm = rd32(base, RT_DEBUGCTRL_PLM);
+    r.ttu_old = rd32(base, RT_OPT_SM_TTU_EN);
+
+    rprint(L"\n=== bdf=%06x RT/TTU ===\n", bdf);
+    rprint(L"RT: id=%08x EN=%08x WDATA=%08x FS=%08x PMGR=%08x/%08x/%08x\n",
+           id, r.en_sw, r.fuse_wdata, r.floorsweep_plm, r.pmgr_e5c4,
+           r.pmgr_e2b0, r.pmgr_e2b4);
+    rprint(L"RT: CTRL=%08x DEBUGCTRL=%08x DEBUGCTRL_PLM=%08x OPT_SM_TTU_EN=%08x codec_ok=%u\n",
+           r.fuse_ctrl, r.fuse_debugctrl, r.debugctrl_plm, r.ttu_old,
+           (UINT32)codec_ok);
+
+    act = rt_guard_decide(&r, bdf, RT_SELECTED_ANY);
+    if (!codec_ok) {
+        rprint(L"RT RESULT SKIP: codec stage did not pass on this card\n");
+        return;
+    }
+    if (act == RT_GUARD_SKIP) {
+        rprint(L"RT RESULT SKIP: precondition or guard mismatch\n");
+        return;
+    }
+    if (act == RT_GUARD_ALREADY_SET) {
+        rprint(L"RT RESULT PASS: OPT_SM_TTU_EN already 1 (no write)\n");
+        return;
+    }
+
+    wr32(base, RT_OPT_SM_TTU_EN, 1u);
+    uefi_call_wrapper(BS->Stall, 1, 1000);
+    readback = rd32(base, RT_OPT_SM_TTU_EN);
+    if (rt_readback_ok(readback)) {
+        rprint(L"RT RESULT PASS: wrote OPT_SM_TTU_EN=1 old=%08x readback=%08x\n",
+               r.ttu_old, readback);
+        return;
+    }
+
+    restore = rt_restore_value(r.ttu_old);
+    wr32(base, RT_OPT_SM_TTU_EN, restore);
+    uefi_call_wrapper(BS->Stall, 1, 1000);
+    after_restore = rd32(base, RT_OPT_SM_TTU_EN);
+    rprint(L"RT RESULT FAIL: wrote 1 old=%08x readback=%08x; restored=%08x after=%08x\n",
+           r.ttu_old, readback, restore, after_restore);
+}
+
 /* returns 1 if card found and processed (even if skipped), 0 on allocation */
 static UINTN process_card(UINTN bus, UINTN dev, UINTN fn)
 {
@@ -190,8 +280,10 @@ static UINTN process_card(UINTN bus, UINTN dev, UINTN fn)
     UINT32 en, wd, fs, e5c4, e2b0, e2b4;
     UINT32 old_nd, old_ne, st_nd, st_ne, def_nd, def_ne, ctrl_nd, ctrl_ne, pmc;
     UINT32 tgt_nd, tgt_ne, rb_nd, rb_ne, rst_nd, rst_ne;
+    UINT32 bdf;
 
     if (id != 0x1E0910DEu) return 0;
+    bdf = rt_bdf_encode((UINT32)bus, (UINT32)dev, (UINT32)fn);
 
     kprint(L"\n=== %02x:%02x.%x CMP50HX id=%08x ===\n",
            (UINT32)bus, (UINT32)dev, (UINT32)fn, id);
@@ -201,14 +293,26 @@ static UINTN process_card(UINTN bus, UINTN dev, UINTN fn)
         cfg_write32(bus, dev, fn, 0x04, cmd | 0x2u);
     }
     bar0 = cfg_read32(bus, dev, fn, 0x10);
-    if (bar0 & 1u) { kprint(L"BAR0 is I/O (%08x) - skip\n", bar0); return 1; }
+    if (bar0 & 1u) {
+        kprint(L"BAR0 is I/O (%08x) - skip\n", bar0);
+        rprint(L"\n=== bdf=%06x RT/TTU ===\nRT RESULT SKIP: BAR0 is I/O\n", bdf);
+        return 1;
+    }
     type = (bar0 >> 1) & 3u;
     if (type == 2u) {
         barhi = cfg_read32(bus, dev, fn, 0x14);
-        if (barhi != 0) { kprint(L"BAR0 >4GB (%08x:%08x) - unsupported\n", barhi, bar0); return 1; }
+        if (barhi != 0) {
+            kprint(L"BAR0 >4GB (%08x:%08x) - unsupported\n", barhi, bar0);
+            rprint(L"\n=== bdf=%06x RT/TTU ===\nRT RESULT SKIP: BAR0 >4GB\n", bdf);
+            return 1;
+        }
     }
     base = bar0 & ~0xFu;
-    if (!base || base == 0xFFFFFFF0u) { kprint(L"BAR0 invalid (%08x) - skip\n", bar0); return 1; }
+    if (!base || base == 0xFFFFFFF0u) {
+        kprint(L"BAR0 invalid (%08x) - skip\n", bar0);
+        rprint(L"\n=== bdf=%06x RT/TTU ===\nRT RESULT SKIP: invalid BAR0\n", bdf);
+        return 1;
+    }
     kprint(L"cmd=%08x BAR0=%08x\n", cmd, base);
 
     en = rd32(base, 0x21040);
@@ -235,6 +339,7 @@ static UINTN process_card(UINTN bus, UINTN dev, UINTN fn)
     if (en != 1 || wd != 0 || fs != 0xFFFFFFFFu || e5c4 != 0xFFFFFFFFu ||
         e2b0 != 0xFFFFFFFFu || e2b4 != 0xFFFFFFFFu) {
         kprint(L"RESULT SKIP: gates/preconditions not open\n");
+        rt_process_card(base, bdf, id, 0);
         return 1;
     }
 
@@ -244,6 +349,7 @@ static UINTN process_card(UINTN bus, UINTN dev, UINTN fn)
           (old_ne == 0x3u || old_ne == 0x0u))) {
         kprint(L"RESULT SKIP: implausible fuse values NVDEC=%08x NVENC=%08x\n",
                old_nd, old_ne);
+        rt_process_card(base, bdf, id, 0);
         return 1;
     }
 
@@ -271,10 +377,12 @@ static UINTN process_card(UINTN bus, UINTN dev, UINTN fn)
         kprint(L"restored NVDEC=%08x NVENC=%08x status=%08x/%08x\n",
                rd32(base, 0x21378), rd32(base, 0x21414),
                rd32(base, 0x21C24), rd32(base, 0x21D68));
+        rt_process_card(base, bdf, id, 0);
         return 1;
     }
     kprint(L"RESULT PASS: NVDEC_DISABLE=%08x NVENC_DISABLE=%08x (left cleared for driver init)\n",
            rb_nd, rb_ne);
+    rt_process_card(base, bdf, id, 1);
     return 1;
 }
 
@@ -317,11 +425,17 @@ EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
 {
     UINTN b, d, f;
     UINTN found = 0;
+    UINT64 epoch;
 
     InitializeLib(ImageHandle, SystemTable);
     g_IH = ImageHandle;
-    log_clear();
-    kprint(L"\n=== CMP50HX CODEC FUSE-SHADOW CLEAR (second stage after NVUU) ===\n");
+    log_clear_path(CODEC_LOG_PATH);
+    log_clear_path(RT_LOG_PATH);
+    kprint(L"\n=== CMP50HX CODEC + RT/TTU FUSE-SHADOW CLEAR (second stage after NVUU) ===\n");
+    rprint(L"=== CMP50HX RT/TTU FUSE-SHADOW ACTIVATION ===\n");
+    epoch = boot_epoch();
+    kprint(L"BOOT_EPOCH=%llu\n", epoch);
+    rprint(L"BOOT_EPOCH=%llu\n", epoch);
 
     for (b = 0; b < 256; b++) {
         for (d = 0; d < 32; d++) {
@@ -335,6 +449,7 @@ EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
         }
     }
     kprint(L"\ncards processed: %u\n", (UINT32)found);
+    rprint(L"\ncards processed: %u\n", (UINT32)found);
     if (!found)
         kprint(L"WARNING: no CMP50HX 10de:1e09 found\n");
 
