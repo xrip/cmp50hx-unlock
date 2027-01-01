@@ -80,21 +80,21 @@ func scanStatus() []statusItem {
 	items = append(items, statusItem{"Firmware boot entry", bootOK, bootNote})
 
 	taskOK, taskStatus, taskResult := hxcore.TaskInfo(gen2TaskName)
-	taskNote := "Not registered — Gen2 will not run automatically at boot"
+	taskNote := "Not registered — PCIe retrain will not run automatically at logon"
 	if taskOK {
 		taskNote = "Status " + taskStatus + " last result " + taskResult
 	}
-	items = append(items, statusItem{"Gen2 logon task", taskOK, taskNote})
+	items = append(items, statusItem{"PCIe retrain logon task", taskOK, taskNote})
 	rkOK := runKeyPresent()
-	items = append(items, statusItem{"Gen2 Run key fallback", rkOK,
+	items = append(items, statusItem{"PCIe retrain Run key fallback", rkOK,
 		map[bool]string{true: "Written (50HXGen2)", false: "Not written"}[rkOK]})
 
 	// Gen2 driver layered state — see hxcore/drvstate.go for the logic.
 	// After S0 "remove-when-done" / S1 "watchdog" succeeds, the System32 file and service are self-cleaned → missing != never installed.
 	deps := hxcore.InspectGen2Drivers()
 	if !hxcore.Gen2DriversDeployedOnce() {
-		items = append(items, statusItem{"Gen2 drivers (never deployed)", false,
-			"No backup source / service — tick [Gen2 driver deploy] below to install"})
+		items = append(items, statusItem{"PCIe retrain drivers (never deployed)", false,
+			"No backup source / service — tick [PCIe retrain driver deploy] below to install"})
 	} else {
 		var notes []string
 		curOK := true
@@ -104,7 +104,7 @@ func scanStatus() []statusItem {
 			if d.SvcReg {
 				svcS = "Service " + d.SvcStart
 				if d.SvcStart == "DISABLED" {
-					svcS += " ⚠ disabled (Gen2 cannot start, re-install to repair)"
+					svcS += " ⚠ disabled (PCIe retrain cannot start, re-install to repair)"
 				}
 				if d.SvcRunning {
 					svcS += "/running"
@@ -119,10 +119,10 @@ func scanStatus() []statusItem {
 			}
 		}
 		if cleanEnd && hxcore.DriverStrategy() != hxcore.DriverStrategyResident {
-			items = append(items, statusItem{"Gen2 drivers (remove-when-done end state)", true,
+			items = append(items, statusItem{"PCIe retrain drivers (remove-when-done end state)", true,
 				"Previously deployed; self-cleaned per policy — the logon task will auto-redeploy next login (normal)"})
 		} else {
-			items = append(items, statusItem{"Gen2 driver deployment status", curOK, strings.Join(notes, " | ")})
+			items = append(items, statusItem{"PCIe retrain driver deployment status", curOK, strings.Join(notes, " | ")})
 		}
 	}
 	if exOK, err := hxcore.DefenderExclusionsPresent(); err != nil {
@@ -251,11 +251,11 @@ func (st *guiState) summaryText(items []statusItem) string {
 	if it, ok := m["Boot mode"]; ok && !it.ok {
 		warns = append(warns, "Legacy+MBR boot, compute EFI cannot be installed (requires mbr2gpt to convert to GPT)")
 	}
-	if it, ok := m["Gen2 drivers (never deployed)"]; ok && !it.ok {
-		warns = append(warns, "Gen2 drivers have never been deployed")
+	if it, ok := m["PCIe retrain drivers (never deployed)"]; ok && !it.ok {
+		warns = append(warns, "PCIe retrain drivers have never been deployed")
 	}
-	if it, ok := m["Gen2 logon task"]; ok && !it.ok {
-		warns = append(warns, "Gen2 logon auto-start is not registered")
+	if it, ok := m["PCIe retrain logon task"]; ok && !it.ok {
+		warns = append(warns, "PCIe retrain at logon is not registered")
 	}
 	// Boot entry: only checked under UEFI (exists but not first / not created).
 	if it, ok := m["Firmware boot entry"]; ok && !it.ok {
@@ -299,19 +299,19 @@ func (st *guiState) envGuide(items []statusItem) string {
 			if strings.Contains(it.note, "not first") {
 				g = append(g, "· Boot entry exists but is not first in displayorder: enter the BIOS and set '50HX Unlock' as the first boot entry (otherwise it may not run at boot)")
 			} else {
-				g = append(g, "· Firmware boot entry not created: tick [Compute EFI Deploy + firmware boot entry] above to auto-create and set it as first; if it still does not show in the BIOS list, use PE (firPE) / DiskGenius to repair the boot, or manually set the UEFI disk as the first boot device (falls back to bootx64)")
+				g = append(g, "· Firmware boot entry not created: tick [Unlock EFI + firmware boot entry] above to auto-create and set it as first; if it still does not show in the BIOS list, use PE (firPE) / DiskGenius to repair the boot, or manually set the UEFI disk as the first boot device (falls back to bootx64)")
 			}
 		}
 	}
-	if it, ok := m["Gen2 drivers (never deployed)"]; ok && !it.ok {
-		g = append(g, "· Gen2 drivers have never been deployed: tick [Gen2 driver deploy + Defender exclusions] to install (auto-whitelists and handles third-party AV trust prompts)")
+	if it, ok := m["PCIe retrain drivers (never deployed)"]; ok && !it.ok {
+		g = append(g, "· PCIe retrain drivers have never been deployed: tick [PCIe retrain driver deploy + Defender exclusions] to install (auto-whitelists and handles third-party AV trust prompts)")
 	}
-	if it, ok := m["Gen2 logon task"]; ok && !it.ok {
-		g = append(g, "· Gen2 logon auto-start not registered: tick [Gen2 logon auto-start] to install; or run 50HXInstaller.exe -task as administrator")
+	if it, ok := m["PCIe retrain logon task"]; ok && !it.ok {
+		g = append(g, "· PCIe retrain at logon is not registered: tick [PCIe Gen3 retrain at logon (Gen2 fallback)] to install; or run 50HXInstaller.exe -task as administrator")
 	}
 	if it, ok := m["ESP unlock EFI"]; ok && !it.ok {
 		if bl, ok2 := m["Boot mode"]; !ok2 || bl.ok {
-			g = append(g, "· Compute unlock EFI not deployed (if you just uninstalled / don't want compute for now: this is expected — the compute lock stays, Gen2 is unaffected; to restore compute unlock, tick [Compute EFI Deploy + firmware boot entry] above to install)")
+			g = append(g, "· Pre-OS unlock EFI not deployed (if you just uninstalled / don't want compute for now: this is expected — the compute lock stays, PCIe retrain is unaffected; to restore the unlock, tick [Unlock EFI + firmware boot entry] above to install)")
 		}
 	}
 	return strings.Join(g, "\n")
@@ -382,7 +382,7 @@ func (st *guiState) applySmartDefaults() {
 	} else {
 		fmt.Println("[i] Legacy+MBR boot: compute EFI cannot be installed — not pre-checked (requires mbr2gpt to GPT first)")
 	}
-	needTask := !flags["Gen2 logon task"]
+	needTask := !flags["PCIe retrain logon task"]
 	needFast := !flags["Fast Startup"]
 	needAspm := !aspmOK
 	needPerf := !hxcore.HighPerfPlanActive()
@@ -411,15 +411,15 @@ func (st *guiState) applySmartDefaults() {
 		}
 		st.ckDrv.SetChecked(needDrv)
 		if needDrv {
-			pre = append(pre, "Gen2 drivers")
+			pre = append(pre, "PCIe retrain drivers")
 		}
 		st.ckEfi.SetChecked(needEfi)
 		if needEfi {
-			pre = append(pre, "Compute EFI + boot entry")
+			pre = append(pre, "Unlock EFI + boot entry")
 		}
 		st.ckTask.SetChecked(needTask)
 		if needTask {
-			pre = append(pre, "Gen2 logon auto-start")
+			pre = append(pre, "PCIe Gen3 retrain at logon")
 		}
 		st.ckFast.SetChecked(needFast)
 		if needFast {
@@ -450,10 +450,10 @@ func (st *guiState) applySmartDefaults() {
 		ready = append(ready, "GSP enabled")
 	}
 	if !needDrv {
-		ready = append(ready, "Gen2 drivers ready")
+		ready = append(ready, "PCIe retrain drivers ready")
 	}
 	if !flags["Boot mode"] {
-		ready = append(ready, "Compute EFI (run mbr2gpt first)")
+		ready = append(ready, "Unlock EFI (run mbr2gpt first)")
 	} else if !needEfi {
 		ready = append(ready, "EFI + boot entry ready")
 	}
@@ -532,9 +532,9 @@ func (st *guiState) savePolicy() {
 	fmt.Printf("[Policy] Saved: driver strategy=%d Gen2AutoHard=%d retries=%d / interval=%d min targetGen=%d (active for logon task / -gen2)\n", strat, auto, cnt, interval, targetGen)
 	if strat == hxcore.DriverStrategyResident {
 		if ok, _, _ := hxcore.TaskInfo(gen2TaskName); !ok {
-			fmt.Println("[Hint] Resident guardian requires a logon auto-start task to host it: in ① tick [Gen2 logon auto-start] and click [Install selected components], or use ② [Run Gen2 and install auto-start] for a one-shot")
+			fmt.Println("[Hint] Resident guardian requires logon auto-start: in ① tick [PCIe Gen3 retrain at logon (Gen2 fallback)] and click [Install selected components], or use ② [Run PCIe retrain and install auto-start] for a one-shot")
 		} else {
-			fmt.Println("[Hint] Resident guardian selected: click ② [Run Gen2 and install auto-start] (or ① [Gen2 logon auto-start]) again to refresh the task command line so it carries the guardian parameter (-guard)")
+			fmt.Println("[Hint] Resident guardian selected: click ② [Run PCIe retrain and install auto-start] (or ① [PCIe Gen3 retrain at logon (Gen2 fallback)]) again to refresh the task command line so it carries the guardian parameter (-guard)")
 		}
 	}
 }
@@ -562,10 +562,10 @@ func runGUI() {
 						Layout: Grid{Columns: 2},
 						Children: []Widget{
 							CheckBox{AssignTo: &st.ckGsp, Text: "GSP enable (EnableGpuFirmware=1)"},
-							CheckBox{AssignTo: &st.ckEfi, Text: "Compute EFI + firmware boot entry"},
+							CheckBox{AssignTo: &st.ckEfi, Text: "Unlock EFI + firmware boot entry"},
 							CheckBox{AssignTo: &st.ckFb20g, Text: "Force 20 GB geometry (modified 20 GB cards mis-detected as 10 GB — issue #39)"},
-							CheckBox{AssignTo: &st.ckDrv, Text: "Gen2 driver deploy + Defender exclusions"},
-							CheckBox{AssignTo: &st.ckTask, Text: "Gen2 logon auto-start"},
+							CheckBox{AssignTo: &st.ckDrv, Text: "PCIe retrain driver deploy + Defender exclusions"},
+							CheckBox{AssignTo: &st.ckTask, Text: "PCIe Gen3 retrain at logon (Gen2 fallback)"},
 							CheckBox{AssignTo: &st.ckFast, Text: "Power: disable Fast Startup"},
 							CheckBox{AssignTo: &st.ckAspm, Text: "Power: disable PCIe link power saving"},
 							CheckBox{AssignTo: &st.ckPerf, Text: "Power: High performance power plan"},
@@ -611,20 +611,20 @@ func runGUI() {
 				},
 			},
 			GroupBox{
-				Title:  "② Gen2 Policy (saved = effective; the logon task and -gen2 read this — see README §2.5)",
+				Title:  "② PCIe retrain policy (saved = effective; the logon task and -gen2 read this — see README §2.5)",
 				Layout: VBox{Spacing: 4},
 				Children: []Widget{
-					Label{Text: "Driver strategy: how the two drivers used for Gen2 unlock are handled after a run"},
-					Label{Text: "① Remove when done (default; auto-cleaned each run, cleanest against games / anti-cheat)   ② Auto-retry on failure   ③ Resident guardian (drivers kept, checks Gen2 every minute, auto-retrains if TLS is lost)"},
+					Label{Text: "Driver strategy: how the two PCIe retrain drivers are handled after a run"},
+					Label{Text: "① Remove when done (default; auto-cleaned each run, cleanest against games / anti-cheat)   ② Auto-retry on failure   ③ Resident guardian (drivers kept, checks the PCIe target every minute, retrains if TLS is lost)"},
 					Composite{
 						Layout: Grid{Columns: 3},
 						Children: []Widget{
 							RadioButton{AssignTo: &st.rbStrategy[0], Text: "Remove when done (default / recommended)"},
 							RadioButton{AssignTo: &st.rbStrategy[1], Text: "Auto-retry on failure"},
-							RadioButton{AssignTo: &st.rbStrategy[2], Text: "Resident guardian (periodic Gen2 check)"},
+							RadioButton{AssignTo: &st.rbStrategy[2], Text: "Resident guardian (periodic PCIe check)"},
 						},
 					},
-					CheckBox{AssignTo: &st.ckAutoHard, Text: "Auto-run Stage2 fallback when Gen2 is not achieved (Link Disable + PnP recovery; turning it off avoids the few-second drop on the only display card after login)"},
+					CheckBox{AssignTo: &st.ckAutoHard, Text: "Auto-run Stage2 fallback when the PCIe target is not reached (Link Disable + PnP recovery; turning it off avoids the few-second drop on the only display card after login)"},
 					CheckBox{AssignTo: &st.ckGen3, Text: "Target PCIe Gen3 (volatile fuse-shadow unlock; automatically falls back to Gen2 if the card/slot does not train at 8 GT/s). Uncheck = proven Gen2 only"},
 					Composite{
 						Layout: HBox{},
@@ -645,17 +645,17 @@ func runGUI() {
 								}
 								go st.savePolicy()
 							}},
-							PushButton{AssignTo: &st.pbGen2, Text: "Run Gen2 now (this session only)", OnClicked: func() {
-								if !st.begin("Run Gen2 now") {
+							PushButton{AssignTo: &st.pbGen2, Text: "Run PCIe retrain now (this session only)", OnClicked: func() {
+								if !st.begin("Run PCIe retrain now") {
 									return
 								}
 								go func() {
 									defer st.end()
 									st.sync(func() { st.pbGen2.SetEnabled(false) })
 									defer st.sync(func() { st.pbGen2.SetEnabled(true) })
-									fmt.Println("[Gen2] Run once now (equivalent to CLI -gen2): temporarily load drivers -> unlock -> default remove-when-done.")
-									fmt.Println("[Gen2] Note: this button is [effective for this session only], it does NOT install boot-time auto-start;")
-									fmt.Println("[Gen2] To unlock automatically on every boot after install, click the right-hand [Run Gen2 and install auto-start], or tick ① [Gen2 logon auto-start] and install.")
+									fmt.Println("[PCIe] Run once now (equivalent to CLI -gen2): temporarily load drivers -> retrain -> default remove-when-done.")
+									fmt.Println("[PCIe] This button runs for this session only. It does not install logon auto-start.")
+									fmt.Println("[PCIe] For automatic retraining at logon, click [Run PCIe retrain and install auto-start], or tick [PCIe Gen3 retrain at logon (Gen2 fallback)] and install.")
 									gen2Main()
 									if hxcore.DriverStrategy() == hxcore.DriverStrategyResident {
 										fmt.Println("[Hint] 'Resident guardian' is selected: this session has been unlocked; the per-minute self-check is carried by the logon auto-start task (effective from next login); if auto-start is not registered the guardian will not run.")
@@ -663,7 +663,7 @@ func runGUI() {
 									st.scanOnce() // after Gen2 the drivers / end-state may change — refresh the hint
 								}()
 							}},
-							PushButton{AssignTo: &st.pbGen2Install, Text: "Run Gen2 and install auto-start (this session + boot auto)", OnClicked: func() {
+							PushButton{AssignTo: &st.pbGen2Install, Text: "Run PCIe retrain and install auto-start", OnClicked: func() {
 								if !st.begin("Unlock and install auto-start") {
 									return
 								}
@@ -671,10 +671,10 @@ func runGUI() {
 									defer st.end()
 									st.sync(func() { st.pbGen2Install.SetEnabled(false) })
 									defer st.sync(func() { st.pbGen2Install.SetEnabled(true) })
-									fmt.Println("== Run Gen2 and install auto-start ==")
-									fmt.Println("[Gen2] Step 1/2: first unlock this session (temporarily load drivers -> unlock -> default remove-when-done)...")
+									fmt.Println("== Run PCIe retrain and install auto-start ==")
+									fmt.Println("[PCIe] Step 1/2: retrain this session (temporarily load drivers -> retrain -> default remove-when-done)...")
 									gen2Main()
-									fmt.Println("[Gen2] Step 2/2: install boot-time auto-start — driver deploy + Defender whitelist + logon task + Run key...")
+									fmt.Println("[PCIe] Step 2/2: install logon auto-start — driver deploy + Defender whitelist + scheduled task + Run key...")
 									installDrivers()
 									if err := hxcore.AddDefenderExclusions(); err != nil {
 										st.printDefErr("  [Defender] ", err)
@@ -684,11 +684,11 @@ func runGUI() {
 									setRunKey()
 									if err := setupGen2Task(); err != nil {
 										fmt.Println("  [!] Logon auto-start registration failed:", err)
-										fmt.Println("  [!] You can later tick [Gen2 logon auto-start] in ① and click [Install selected components] to add it")
+										fmt.Println("  [!] You can later tick [PCIe Gen3 retrain at logon (Gen2 fallback)] in ① and click [Install selected components] to add it")
 									} else {
-										fmt.Println("  [Auto-start] Registration complete — Gen2 will auto-unlock on next login (already unlocked this session, no reboot needed)")
+										fmt.Println("  [Auto-start] Registration complete — PCIe retrain will run at next logon (already retrained this session)")
 										if hxcore.DriverStrategy() == hxcore.DriverStrategyResident {
-											fmt.Println("  [Auto-start] Resident guardian enabled: the logon task will self-check Gen2 every minute, auto-retraining if TLS is lost")
+											fmt.Println("  [Auto-start] Resident guardian enabled: the logon task will check PCIe every minute and retrain if TLS is lost")
 										}
 									}
 									st.scanOnce()
@@ -737,8 +737,8 @@ func (st *guiState) installSelected(sel map[string]bool) {
 	st.sync(func() { st.pbInstall.SetEnabled(false) })
 	defer st.sync(func() { st.pbInstall.SetEnabled(true) })
 	nameOf := map[string]string{
-		"gsp": "GSP enable", "drv": "Gen2 driver deploy", "efi": "Compute EFI + boot entry",
-		"task": "Gen2 logon auto-start", "fast": "Disable Fast Startup", "aspm": "Disable ASPM",
+		"gsp": "GSP enable", "drv": "PCIe retrain driver deploy", "efi": "Unlock EFI + boot entry",
+		"task": "PCIe Gen3 retrain at logon", "fast": "Disable Fast Startup", "aspm": "Disable ASPM",
 		"perf": "High-performance power plan", "defoff": "Disable Defender real-time protection",
 	}
 	var parts []string
@@ -761,7 +761,7 @@ func (st *guiState) installSelected(sel map[string]bool) {
 		}
 	}
 	if sel["drv"] {
-		fmt.Println("──── Gen2 driver deploy + Defender exclusions (ThrottleStop/WinRing0) ────")
+		fmt.Println("──── PCIe retrain driver deploy + Defender exclusions (ThrottleStop/WinRing0) ────")
 		installDrivers()
 		if err := hxcore.AddDefenderExclusions(); err != nil {
 			st.printDefErr("  [Defender] ", err)
@@ -770,7 +770,7 @@ func (st *guiState) installSelected(sel map[string]bool) {
 		}
 	}
 	if sel["efi"] {
-		fmt.Println("──── Compute EFI deploy + firmware boot entry (dual write + set first) ────")
+		fmt.Println("──── Pre-OS unlock EFI deploy + firmware boot entry (dual write + set first) ────")
 		if err := hxcore.SetFb20gVar(sel["fb20g"]); err != nil {
 			fmt.Println("  [!] fb=20g override variable:", err)
 		} else if sel["fb20g"] {
@@ -779,7 +779,7 @@ func (st *guiState) installSelected(sel map[string]bool) {
 		installEFI()
 	}
 	if sel["task"] {
-		fmt.Println("──── Gen2 logon auto-start (SYSTEM task + Run key fallback) ────")
+		fmt.Println("──── PCIe retrain at logon (SYSTEM task + Run key fallback) ────")
 		setRunKey()
 		if err := setupGen2Task(); err != nil {
 			fmt.Println("  [!] Logon auto-start registration failed:", err)

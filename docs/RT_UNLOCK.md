@@ -81,6 +81,12 @@ NVUU RC6 TU10x all-gates (tpc_unlock = all-off, quadro = false)
   -> \EFI\ubuntu\shimx64.efi -> Linux -> nvidia/GSP/RM
 ```
 
+The Windows release uses an integrated `build.sh --codec-rt` image. It runs
+the same guarded codec and RT/TTU writes after the compute and Gen3 stages, then
+uses the existing EFI loader search to start Windows Boot Manager. The current
+EFI selects one card per launch. We tested this integrated image on the server
+before Ubuntu boot. We did not test Windows Boot Manager on CMP 50HX hardware.
+
 Evidence from the reference host's `loader.log`:
 
 ```text
@@ -248,6 +254,34 @@ the other two cards; ray-query and 307,200-query stress passed on that card
 without Xid. All three cards were then activated and passed the same tests
 before research cleanup and the later production rollout.
 
+## Additional live validation on a three-card server (2027-01-01)
+
+This run used Linux `7.2.9-cmp50hx`, NVIDIA open modules `610.43.03`, and NVUU
+`v2.3.0-rc6` with `tpc_unlock=all-off` and `quadro=false`. The existing tuning
+profile stayed active: `170 W`, `+200 MHz` core offset, and `+1000 MHz` memory
+offset. The idle governor was active during the Blender test.
+
+The combined second-stage EFI had SHA-256
+`7b552d8c80127a4b68b7562811ac3b868042a1b2a0c87f347811ed856eff1c82`.
+Its codec and RT logs each reported three `PASS` lines. The verifier checked
+the fuse gates and live registers after GSP initialized.
+
+| GPU BDF | Active SMs | PCIe link | NVDEC/status | NVENC/status | RT bit |
+|---|---:|---|---:|---:|---:|
+| `0000:03:00.0` | 58 | Gen3 x16 | `6/6` | `0/2` | `1` |
+| `0000:04:00.0` | 60 | Gen3 x16 | `6/6` | `0/2` | `1` |
+| `0000:06:00.0` | 60 | Gen2 x1 | `6/6` | `0/2` | `1` |
+
+`codec-fuse/verify.sh --functional` passed H.264 and HEVC encode and decode
+checks on every card. `tools/rt-bench/verify.sh` passed the control shader, a
+ray-query hit/miss check, and three stress rounds per card. Each stress round
+checked 51,200 hits and 51,200 misses. The checks reported zero ray errors.
+
+The same integrated EFI was also tested from the direct `50HX Unlock` entry.
+It selected `0000:03:00.0`, passed codec and RT/TTU readbacks, passed one-card
+FFmpeg encode/decode and ray-query checks, and chainloaded Ubuntu. The current
+Windows EFI scan handles one card per launch.
+
 ## Performance benchmarks
 
 Blender Benchmark 4.2.0 (official CLI 3.3.0, OptiX, scenes `monster`,
@@ -271,9 +305,34 @@ local measurement, and its public median is not power-limit normalized
 (reference VBIOS: 250 W target, 280 W maximum; partner cards vary). The
 comparison is therefore a performance-class result for Cycles OptiX, not an
 equal-power or per-RT-core measurement. A custom headless Vulkan ray-query
-probe (`tools/rt-bench/`) additionally executes at 159–164 Mray/s per card
-with under 3.3% spread and no consistent power-limit gain. Reproduction and
-benchmark commands: [`tools/rt-bench/README.md`](../tools/rt-bench/README.md).
+probe (`tools/rt-bench/`) measured 159–164 Mray/s per card on the earlier
+reference host. The 2027-01-01 server run did not reproduce those rates.
+Reproduction and benchmark commands are in
+[`tools/rt-bench/README.md`](../tools/rt-bench/README.md).
+
+### 2027-01-01 server run
+
+This Blender Benchmark 4.2.0 run used the same three scenes and OptiX device
+type. It ran once on each card. The public RTX 2080 Ti reference remains
+`2798.31` from 111 results.
+
+| GPU BDF | Active SMs | PCIe link | Score | vs public RTX 2080 Ti median |
+|---|---:|---|---:|---:|
+| `0000:03:00.0` | 58 | Gen3 x16 | 2926.77 | 104.6% |
+| `0000:04:00.0` | 60 | Gen3 x16 | 2947.13 | 105.3% |
+| `0000:06:00.0` | 60 | Gen2 x1 | 2942.97 | 105.2% |
+| Median | — | — | 2942.97 | 105.2% |
+
+The earlier 170 W reference-host result used default clocks and a different
+three-card system. It does not form a controlled comparison with this run.
+
+The short Vulkan ray-query microbenchmark did not reproduce its earlier
+`159–164 Mray/s` result on this host. With the idle governor active it measured
+`9.827`, `9.828`, and `2.816 Mray/s`. Clock samples showed P8 and 645 MHz during
+that short workload. A forced-P0 repeat showed 840 MHz and measured `10.386`,
+`10.119`, and `2.306 Mray/s`. These values do not match the prior benchmark
+conditions. Keep them separate from the Blender results until we resolve this
+clock difference.
 
 ## External references
 

@@ -45,6 +45,7 @@
 #include <efiprot.h>
 #include <efifs.h>
 #include <efidevp.h>
+#include "../codec-fuse/rt_shadow_logic.h"
 
 /* ---- v1.50 (Linux build): gnu-efi's real uefi_call_wrapper is RESTORED. ----
  * The 40HX project overrode uefi_call_wrapper with a direct call because
@@ -4511,13 +4512,14 @@ static BOOLEAN u40x_fuse_poisoned(UINT32 v)
 }
 
 static void
-u40x_gen3_fuse_clear(void)
+u40x_gen3_fuse_clear(BOOLEAN ClearGen3, BOOLEAN KeepDebugCtrlOpen)
 {
     static UINT32 pre[960];
     UINT32 ctrl, dbg, i, restored = 0;
-    BOOLEAN ok = FALSE;
+    BOOLEAN ok = FALSE, gen3Ok = FALSE;
 
-    if ((mmio_read32(0x21250) == 0) && (mmio_read32(0x2157C) == 0) &&
+    if (ClearGen3 && !KeepDebugCtrlOpen &&
+        (mmio_read32(0x21250) == 0) && (mmio_read32(0x2157C) == 0) &&
         (mmio_read32(0x21580) == 0)) {
         Print(L"[gen3fuse] already clear (0x21250/0x2157c/0x21580 = 0)\n");
         return;
@@ -4553,14 +4555,16 @@ u40x_gen3_fuse_clear(void)
     if (!ok) {
         Print(L"[gen3fuse] sense failed ctrl=0x%08x - skipped\n",
               mmio_read32(0x21000));
-        mmio_write32(0x210E0, 0xFFFFFF8FUL);
+        if (!KeepDebugCtrlOpen)
+            mmio_write32(0x210E0, 0xFFFFFF8FUL);
         return;
     }
 
     mmio_write32(0x21040, 1); /* EN_SW_OVERRIDE */
     for (i = 0; i < 960; i++) {
         UINT32 off = 0x21100 + i * 4;
-        if (off == 0x21250UL || off == 0x2157CUL || off == 0x21580UL)
+        if (ClearGen3 &&
+            (off == 0x21250UL || off == 0x2157CUL || off == 0x21580UL))
             continue;
         if (u40x_fuse_poisoned(pre[i]) || pre[i] == 0xFFFFFFFFUL)
             continue;
@@ -4570,28 +4574,40 @@ u40x_gen3_fuse_clear(void)
                 restored++;
         }
     }
-    mmio_write32(0x21250, 0);
-    mmio_write32(0x2157C, 0);
-    mmio_write32(0x21580, 0);
+    if (ClearGen3) {
+        mmio_write32(0x21250, 0);
+        mmio_write32(0x2157C, 0);
+        mmio_write32(0x21580, 0);
+    }
     uefi_call_wrapper(BS->Stall, 1, 1000);
 
+    if (ClearGen3) {
+        gen3Ok = (mmio_read32(0x21250) == 0) &&
+                 (mmio_read32(0x2157C) == 0) &&
+                 (mmio_read32(0x21580) == 0);
+    } else {
+        gen3Ok = (mmio_read32(0x21250) == pre[(0x21250UL - 0x21100UL) / 4]) &&
+                 (mmio_read32(0x2157C) == pre[(0x2157CUL - 0x21100UL) / 4]) &&
+                 (mmio_read32(0x21580) == pre[(0x21580UL - 0x21100UL) / 4]);
+    }
     ok = (mmio_read32(0x21040) == 1) &&
-         (mmio_read32(0x21250) == 0) && (mmio_read32(0x2157C) == 0) &&
-         (mmio_read32(0x21580) == 0) &&
+         gen3Ok &&
          (mmio_read32(0x21434) == 1) && (mmio_read32(0x2174C) == 1) &&
          !u40x_fuse_poisoned(mmio_read32(0x840408)) &&
          !u40x_fuse_poisoned(mmio_read32(0x110408)) &&
          !(mmio_read32(0x840408) & (1UL << 20)) &&
          !(mmio_read32(0x110408) & (1UL << 20)) &&
          (mmio_read32(0x2100C) == 0);
-    Print(L"[gen3fuse] %s restored=%u en=0x%08x gen3=%08x/%08x/%08x "
+    Print(L"[gen3fuse] %s mode=%s restored=%u en=0x%08x gen3=%08x/%08x/%08x "
           "privsec=0x%08x scp=0x%08x/0x%08x wdata=0x%08x\n",
-          ok ? L"PASS" : L"VERIFY_FAIL", restored,
+          ok ? L"PASS" : L"VERIFY_FAIL",
+          ClearGen3 ? L"clear" : L"resense-only", restored,
           mmio_read32(0x21040), mmio_read32(0x21250),
           mmio_read32(0x2157C), mmio_read32(0x21580),
           mmio_read32(0x21434), mmio_read32(0x840408),
           mmio_read32(0x110408), mmio_read32(0x2100C));
-    mmio_write32(0x210E0, 0xFFFFFF8FUL); /* close DEBUGCTRL_PLM */
+    if (!KeepDebugCtrlOpen)
+        mmio_write32(0x210E0, 0xFFFFFF8FUL); /* close DEBUGCTRL_PLM */
 }
 
 /* ===== Display probe (opt-in, experimental) =====
@@ -4639,17 +4655,122 @@ u40x_display_snapshot(const CHAR16 *Tag)
 }
 
 static void
-u40x_display_close_gates(void)
+u40x_close_fuse_gates(void)
 {
     mmio_write32(0x210DC, 0xFFFFFF8FUL); /* FLOORSWEEP_PLM */
     mmio_write32(0x0E5C4, 0xFFFFFFCFUL); /* PMGR_E5C4_PLM */
     mmio_write32(0x0E2B0, 0xFFFFFFCCUL); /* PMGR_E2B0_PLM */
     mmio_write32(0x0E2B4, 0xFFFFFFCFUL); /* PMGR_E2B4_PLM */
-    Print(L"[dispprobe] gates closed fs=%08x e5c4=%08x e2b0=%08x e2b4=%08x "
+    Print(L"[fuse] gates closed fs=%08x e5c4=%08x e2b0=%08x e2b4=%08x "
           L"wdata=%08x\n",
           mmio_read32(0x210DC), mmio_read32(0xE5C4), mmio_read32(0xE2B0),
           mmio_read32(0xE2B4), mmio_read32(0x2100C));
 }
+
+#if defined(CODEC_RT_DEFAULT)
+/* Enable the populated codec engines and RT/TTU while the pre-OS fuse gates
+ * remain open. Every precondition is checked before a write. Failed
+ * readback restores the old fuse-shadow value. */
+static void
+u40x_codec_rt_activate(void)
+{
+    rt_shadow_regs_t rt;
+    enum rt_guard_action action;
+    UINT32 oldNd, oldNe, readNd, readNe, statusNd, statusNe;
+    BOOLEAN codecOk = FALSE;
+
+    rt.id = RT_VID_DID_CMP50HX;
+    rt.en_sw = mmio_read32(RT_FUSE_EN_SW_OVERRIDE);
+    rt.fuse_wdata = mmio_read32(RT_FUSE_WDATA);
+    rt.floorsweep_plm = mmio_read32(RT_FLOORSWEEP_PLM);
+    rt.pmgr_e5c4 = mmio_read32(RT_PMGR_E5C4);
+    rt.pmgr_e2b0 = mmio_read32(RT_PMGR_E2B0);
+    rt.pmgr_e2b4 = mmio_read32(RT_PMGR_E2B4);
+    rt.fuse_ctrl = mmio_read32(RT_FUSE_CTRL);
+    rt.fuse_debugctrl = mmio_read32(RT_FUSE_DEBUGCTRL);
+    rt.debugctrl_plm = mmio_read32(RT_DEBUGCTRL_PLM);
+    rt.ttu_old = mmio_read32(RT_OPT_SM_TTU_EN);
+    oldNd = mmio_read32(0x21378UL);
+    oldNe = mmio_read32(0x21414UL);
+
+    Print(L"[codec-rt] gates en=%08x wdata=%08x fs=%08x pmgr=%08x/%08x/%08x "
+          L"ctrl=%08x dbg=%08x dbgplm=%08x old=%08x/%08x rt=%08x\n",
+          rt.en_sw, rt.fuse_wdata, rt.floorsweep_plm, rt.pmgr_e5c4,
+          rt.pmgr_e2b0, rt.pmgr_e2b4, rt.fuse_ctrl, rt.fuse_debugctrl,
+          rt.debugctrl_plm, oldNd, oldNe, rt.ttu_old);
+
+    if (rt.en_sw != 1u || rt.fuse_wdata != 0u ||
+        rt.floorsweep_plm != 0xFFFFFFFFu ||
+        rt.pmgr_e5c4 != 0xFFFFFFFFu || rt.pmgr_e2b0 != 0xFFFFFFFFu ||
+        rt.pmgr_e2b4 != 0xFFFFFFFFu || rt.fuse_debugctrl != 0u ||
+        (rt.debugctrl_plm & RT_DEBUGCTRL_PLM_OPEN_BIT) == 0u ||
+        rt_is_bad_value(rt.fuse_ctrl) ||
+        (rt.fuse_ctrl & RT_FUSE_CTRL_STATE_MASK) != RT_FUSE_CTRL_STATE_IDLE ||
+        (rt.fuse_ctrl & RT_FUSE_CTRL_CMD_MASK) != 0u) {
+        Print(L"[codec] RESULT SKIP: gate or fuse state is not ready\n");
+        goto closeGates;
+    }
+    if (!((oldNd == 0x7u && oldNe == 0x3u) ||
+          (oldNd == 0x6u && oldNe == 0x0u))) {
+        Print(L"[codec] RESULT SKIP: unexpected old values %08x/%08x\n",
+              oldNd, oldNe);
+        goto closeGates;
+    }
+
+    mmio_write32(0x21378UL, 0x6u);
+    mmio_write32(0x21414UL, 0x0u);
+    uefi_call_wrapper(BS->Stall, 1, 1000);
+    readNd = mmio_read32(0x21378UL);
+    readNe = mmio_read32(0x21414UL);
+    statusNd = mmio_read32(0x21C24UL);
+    statusNe = mmio_read32(0x21D68UL);
+    if (readNd != 0x6u || readNe != 0x0u ||
+        statusNd != 0x6u || statusNe != 0x2u) {
+        Print(L"[codec] RESULT FAIL: readback=%08x/%08x status=%08x/%08x; "
+              L"restoring=%08x/%08x\n",
+              readNd, readNe, statusNd, statusNe, oldNd, oldNe);
+        mmio_write32(0x21378UL, oldNd);
+        mmio_write32(0x21414UL, oldNe);
+        uefi_call_wrapper(BS->Stall, 1, 1000);
+        goto closeGates;
+    }
+    codecOk = TRUE;
+    Print(L"[codec] RESULT PASS: NVDEC=%08x/%08x NVENC=%08x/%08x\n",
+          readNd, statusNd, readNe, statusNe);
+
+    rt.ttu_old = mmio_read32(RT_OPT_SM_TTU_EN);
+    action = rt_guard_decide(&rt, 0u, RT_SELECTED_ANY);
+    if (action == RT_GUARD_SKIP) {
+        Print(L"[RT/TTU] RESULT SKIP: guard did not pass after codec stage\n");
+        goto closeGates;
+    }
+    if (action == RT_GUARD_ALREADY_SET) {
+        Print(L"[RT/TTU] RESULT PASS: OPT_SM_TTU_EN already 1\n");
+        goto closeGates;
+    }
+
+    mmio_write32(RT_OPT_SM_TTU_EN, 1u);
+    uefi_call_wrapper(BS->Stall, 1, 1000);
+    readNd = mmio_read32(RT_OPT_SM_TTU_EN);
+    if (rt_readback_ok(readNd)) {
+        Print(L"[RT/TTU] RESULT PASS: wrote 1 readback=%08x\n", readNd);
+        goto closeGates;
+    }
+    mmio_write32(RT_OPT_SM_TTU_EN, rt_restore_value(rt.ttu_old));
+    uefi_call_wrapper(BS->Stall, 1, 1000);
+    Print(L"[RT/TTU] RESULT FAIL: readback=%08x restored=%08x\n",
+          readNd, mmio_read32(RT_OPT_SM_TTU_EN));
+
+closeGates:
+    u40x_close_fuse_gates();
+    mmio_write32(0x210E0UL, 0xFFFFFF8FUL);
+    Print(L"[codec-rt] gates closed en=%08x wdata=%08x\n",
+          mmio_read32(RT_FUSE_EN_SW_OVERRIDE),
+          mmio_read32(RT_FUSE_WDATA));
+    if (!codecOk)
+        Print(L"[codec-rt] codec guard failed or skipped; RT write not attempted\n");
+}
+#endif
 
 static void
 u40x_disp_rmw(UINT32 Off, UINT32 Mask, UINT32 Val)
@@ -4843,7 +4964,7 @@ u40x_display_probe(BOOLEAN AttemptWrites)
               L"boot; gates closed)\n",
               classes, mmio_read32(0x610060), mmio_read32(0x610064),
               mmio_read32(0x2100C));
-        u40x_display_close_gates();
+        u40x_close_fuse_gates();
         return;
     }
     Print(L"[dispprobe] RESULT NO-GO pdisp-dead classes=%08x (restoring)\n",
@@ -4862,7 +4983,7 @@ restore:
     mmio_write32(0x200, pmc);
     Print(L"[dispprobe] restored status=%08x wdata=%08x\n",
           mmio_read32(0x21C04), mmio_read32(0x2100C));
-    u40x_display_close_gates();
+    u40x_close_fuse_gates();
 }
 
 /* ===== v55 主entry（DIRECT_SEC2，40HX） ===== */
@@ -5140,8 +5261,9 @@ efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
     /* Clear the Gen3-disable fuse shadows pre-OS so the OS GSP latches a
      * Gen3-capable policy at driver init (logon-time clearing clamps to
      * Gen2 on hardware). Failure is logged only; boot continues. */
+#if !defined(CODEC_RT_DEFAULT)
     if (!u40x_has_load_option(ImageHandle, L"nogen3"))
-        u40x_gen3_fuse_clear();
+        u40x_gen3_fuse_clear(TRUE, FALSE);
     /* Display probe (opt-in `dispprobe`/`dispsnap`; see u40x_display_probe).
      * Must run after the Gen3 fuse clear, which leaves EN_SW_OVERRIDE=1. */
     if (u40x_has_load_option(ImageHandle, L"dispprobe"))
@@ -5157,6 +5279,7 @@ efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
 #elif defined(DISPLAY_SNAP_DEFAULT)
     else
         u40x_display_probe(FALSE);
+#endif
 #endif
     /* v89: SEC2 Sanitize（cyridd kgspCmp40SanitizeSec2AfterExploit 简版——
      * unlock后 SEC2 回冷态：engine reset + MB 清——verify黑屏=非冷态，sanitize 解） */
@@ -5203,6 +5326,15 @@ efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
     Print(L"[gen2] not attempted pre-OS - OS-side Gen2 only (issue #25)\n");
 
 done:
+#if defined(CODEC_RT_DEFAULT)
+    {
+        BOOLEAN noGen3 = u40x_has_load_option(ImageHandle, L"nogen3");
+        Print(L"[codec-rt] preparing fuse shadows (Gen3 clear=%u)\n",
+              noGen3 ? 0U : 1U);
+        u40x_gen3_fuse_clear(noGen3 ? FALSE : TRUE, TRUE);
+        u40x_codec_rt_activate();
+    }
+#endif
     dump_regs(L"[v55 final]");
     /* ---------- [11] best-effort ReBAR (BAR1); reverts on any failed
      * check — see u40x_rebar_try ---------- */

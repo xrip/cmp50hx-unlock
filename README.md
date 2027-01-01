@@ -17,14 +17,15 @@ This repository builds and installs patched NVIDIA 610.43.03 open kernel modules
 
 - Performance unlock: full-speed FP32 and DP4A on active SMs.
 - TPC unlock: the NVUU all-off path can expose healthy disabled TPCs. The tested cards reported 58 to 60 SM.
-- PCIe unlock: the trainer selects the highest generation that the GPU and upstream port both support. It checks training per card and falls back when needed.
+- PCIe unlock: the Linux trainer selects the highest generation that the GPU and upstream port support. The Windows BYOVD path targets Gen3 and falls back to Gen2 when Gen3 does not train.
 - ReBAR: 16 GiB by default, with an optional 32 GiB setting.
 - 20 GB boards: the driver supports dynamic WPR ranges and passed tests with four 20 GB cards.
 - P2P: `nvidia-smi` reports `OK` for every peer pair on the test host. We did not measure peer transfer speed.
 - RT/TTU: the optional pre-OS second stage enables the hardware RT engines
-  (`OPT_SM_TTU_EN`, `0x21168`) after an NVUU all-gates boot; Vulkan ray-query
-  executes and Blender 4.2 OptiX reaches 94.9% of the public RTX 2080 Ti
-  median at 170 W (99.5% at 225 W). See the [RT guide](docs/RT_UNLOCK.md).
+  (`OPT_SM_TTU_EN`, `0x21168`) after an NVUU all-gates boot. Vulkan ray-query
+  passes on all three cards. The 2027 server test reached a Blender OptiX median
+  of 2,942.97, or 105.2% of the external public RTX 2080 Ti median. See the
+  [RT guide](docs/RT_UNLOCK.md).
 - NVDEC/NVENC: the same optional pre-OS second stage activates the single
   NVDEC0 and NVENC0 on TU102 after NVUU. See the
   [NVDEC/NVENC guide](docs/NVDEC_NVENC_UNLOCK.md).
@@ -77,7 +78,7 @@ The source installer includes the guarded TPC handoff and Gen3 RM options. Publi
 
 ### Windows standard install
 
-Use the [latest Windows release](../../releases/latest). The combined NVUU TPC and Linux PCIe path is not verified on Windows.
+Use the [latest Windows release](../../releases/latest). It includes the integrated pre-OS EFI and the Windows Gen3 retrain path with Gen2 fallback. The Windows CMP 50HX boot path still needs a live hardware test.
 
 ### Optional NVDEC/NVENC + RT/TTU activation
 
@@ -91,19 +92,33 @@ and point `chain_target` in `tx.ini` to it. Instructions, safety gates and
 validation: [docs/NVDEC_NVENC_UNLOCK.md](docs/NVDEC_NVENC_UNLOCK.md) and
 [docs/RT_UNLOCK.md](docs/RT_UNLOCK.md).
 
-RT performance (Blender Benchmark 4.2.0, OptiX, scenes `monster`, `junkshop`,
-`classroom`):
+The Windows release puts these guarded codec and RT/TTU writes in the main
+`50HXUNLK.EFI`; it does not use the NVUU `tx.ini` chain. The Windows BYOVD
+retrain requests Gen3 at logon and falls back to Gen2. The EFI keeps the
+existing one-card-per-launch scan. We tested the integrated EFI on the Linux
+test host and chainloaded Ubuntu. A Windows CMP 50HX boot was not available
+for a live test.
 
-| Configuration | Score | vs RTX 2080 Ti |
-|---|---:|---:|
-| CMP 50 HX, 170 W default (median of 6 runs, 2 per GPU) | 2655.42 | 94.9% |
-| CMP 50 HX, 225 W maximum (median of 3 runs) | 2783.91 | 99.5% |
-| RTX 2080 Ti, public Blender Open Data median, 111 results | 2798.31 | 100% |
+RT performance uses Blender Benchmark 4.2.0, OptiX, and scenes `monster`,
+`junkshop`, and `classroom`. The 2027-01-01 server run used 170 W, a +200 MHz
+core offset, and a +1000 MHz memory offset. It ran once on each GPU through the
+Linux NVUU all-gates chain. These scores do not come from a Windows Boot Manager
+run.
 
-The 2080 Ti row is an external public reference, not a local measurement;
-the BOD median is not power-limit normalized (reference VBIOS: 250 W target,
-280 W maximum). The 225 W CMP run was temporary; the cards were restored to
-170 W. Repro: [tools/rt-bench/README.md](tools/rt-bench/README.md).
+| Configuration | GPU BDF | SMs | PCIe | Score | vs RTX 2080 Ti median |
+|---|---|---:|---|---:|---:|
+| 2027 server run | `0000:03:00.0` | 58 | Gen3 x16 | 2926.77 | 104.6% |
+| 2027 server run | `0000:04:00.0` | 60 | Gen3 x16 | 2947.13 | 105.3% |
+| 2027 server run | `0000:06:00.0` | 60 | Gen2 x1 | 2942.97 | 105.2% |
+| 2027 server median | — | — | — | 2942.97 | 105.2% |
+| Earlier reference host, 170 W default clocks (median of 6 runs) | — | — | — | 2655.42 | 94.9% |
+| Earlier reference host, 225 W (median of 3 runs) | — | — | — | 2783.91 | 99.5% |
+| RTX 2080 Ti, public Blender Open Data median, 111 results | — | — | — | 2798.31 | 100% |
+
+The earlier reference-host rows used different cards and clock settings. They
+are not a controlled comparison with the 2027 server run. The RTX 2080 Ti row
+is a public reference, not a local measurement. It is not power-normalized.
+Reproduction steps are in [tools/rt-bench/README.md](tools/rt-bench/README.md).
 
 ## Detailed documents
 

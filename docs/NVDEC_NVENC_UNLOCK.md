@@ -19,7 +19,8 @@ programmable (OTP) fuse.
 > **Current combined stage:** the production second-stage EFI now also
 > enables hardware RT/TTU after the codec guard succeeds on the same card
 > (`OPT_SM_TTU_EN`, `0x21168`, readback `1`) and writes a separate
-> `50hx_rt_log.txt`. The current reference build is 58,486 bytes with SHA-256
+> `50hx_rt_log.txt`. The reference build used Ubuntu 22.04 and gnu-efi 3.0.13.
+> It is 58,486 bytes with SHA-256
 > `1e63be8a8406872f5b0aac7993ed7b82ce33026e6db8882bf3742d0defcdbe80`;
 > `verify.sh` now requires both codec and RT logs plus RT=1. The codec
 > mechanism, codec-only measurements, and historical transcripts below remain
@@ -238,6 +239,34 @@ cards processed: 3
 ```
 
 The same pattern is logged for `81:00.0` and `82:00.0`.
+
+## Additional live verification on the 2027-01-01 server
+
+The three-card test server used Linux `7.2.9-cmp50hx` and NVIDIA open modules
+`610.43.03`. NVUU `v2.3.0-rc6` ran with `tpc_unlock=all-off` and
+`quadro=false`. The same second-stage EFI enabled NVDEC0, NVENC0, and RT/TTU.
+The server kept its `170 W`, `+200 MHz` core, and `+1000 MHz` memory profile.
+
+The combined EFI SHA-256 was
+`7b552d8c80127a4b68b7562811ac3b868042a1b2a0c87f347811ed856eff1c82`.
+The ESP logs had three codec `RESULT PASS` lines and three RT `PASS` lines.
+
+| GPU BDF | NVDEC/status | NVENC/status | RT bit | FFmpeg checks |
+|---|---:|---:|---:|---|
+| `0000:03:00.0` | `6/6` | `0/2` | `1` | H.264/HEVC encode and decode pass |
+| `0000:04:00.0` | `6/6` | `0/2` | `1` | H.264/HEVC encode and decode pass |
+| `0000:06:00.0` | `6/6` | `0/2` | `1` | H.264/HEVC encode and decode pass |
+
+`codec-fuse/verify.sh --functional` returned `VERIFY PASS`. It ran one-second
+H.264 and HEVC encode/decode smoke checks on every card. This test checked
+function. It did not measure codec frame rates. See
+[`RT_UNLOCK.md`](RT_UNLOCK.md) for the ray-query checks and Blender results.
+
+The Windows release embeds the same guarded stage in the main
+`50HXUNLK.EFI`; it does not use the NVUU `tx.ini` chain. We tested that image
+on one card before Linux boot. We did not live-test the Windows Boot Manager
+path on CMP 50HX hardware. The current Windows EFI scan selects one card per
+launch.
 
 ## Performance benchmark
 

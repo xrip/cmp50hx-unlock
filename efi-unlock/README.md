@@ -59,13 +59,22 @@ INT32, and memory bandwidth are not clamped).
 | Feature | EFI unlock | Kernel patches |
 |---|---|---|
 | SM/Tensor compute (SS0/SS1) | **yes** | also yes (redundant) |
-| RT/TTU execution (`OPT_SM_TTU_EN`) | no — handled by the optional second-stage codec+RT EFI after NVUU; see [`../docs/RT_UNLOCK.md`](../docs/RT_UNLOCK.md) | no |
+| NVDEC0/NVENC0 | **yes** in the `--codec-rt` release build | no |
+| RT/TTU execution (`OPT_SM_TTU_EN`) | **yes** in the `--codec-rt` release build | no |
 | RT-core count report (56) | no | patch 02 |
 | 16 GiB BAR1 ReBAR | no | patch 03 |
 | PCIe Gen2 x4 | no — OS-side only (issue #25) | patch 04 / OS-side tooling |
 | PCIe Gen3 gates + fuse trio | **yes** — payload opens DEBUGCTRL_PLM/XP3G and the EFI clears the Gen3-disable fuse shadows pre-OS (`[gen3gates]`/`[gen3fuse]` log lines; opt out with the `nogen3` load option) | also in patch 01 |
 | Display-output probe (experimental) | opt-in only: `build.sh --display` (snapshot-only default) / `--display-write` (attempt default) embed the 6-gate display payload; load options `dispsnap` (read-only) / `dispprobe` (shadow clear + PDISP pulse + DispPLL/UPHY replay, fully restored on failure). PDISP revival is hardware-proven; see [`../docs/research/CMP50_DISPLAY_UNLOCK.md`](../docs/research/CMP50_DISPLAY_UNLOCK.md) | no |
 | Idle-power governor | no | separate tools |
+
+The Windows release and Linux release packages use `build.sh --codec-rt`.
+That build adds the codec and RT/TTU fuse-shadow writes to the same pre-OS
+EFI. Each write has a guard and an exact readback check. The EFI does not burn
+OTP fuses or flash the VBIOS. It keeps the current one-card-per-launch scan.
+The separate NVUU second-stage path remains available for Linux hosts that use
+the NVUU all-gates loader. See [`../docs/NVDEC_NVENC_UNLOCK.md`](../docs/NVDEC_NVENC_UNLOCK.md)
+and [`../docs/RT_UNLOCK.md`](../docs/RT_UNLOCK.md).
 
 **Gen2 is never attempted pre-OS** (removed in v1.1.8, issue #25): the
 pre-OS retrain never trained on any host (X79: `LNKCTL2` reads back
@@ -181,11 +190,13 @@ and still need a kernel-trusted signature (MOK) when Secure Boot is on.
 ```bash
 sudo apt install build-essential gnu-efi
 cd cmp50hx-unlock/efi-unlock
-./build.sh                     # -> 50HXUNLK.EFI (~1.6 MB)
+./build.sh --codec-rt          # release EFI: compute + PCIe + codec + RT/TTU
 sha256sum 50HXUNLK.EFI         # record the hash you deploy
 ```
 
-The script asserts every embedded blob symbol resolves (an earlier build
+Use `./build.sh` for the older compute + PCIe build without codec or RT writes.
+The release workflow selects `--codec-rt`. The script asserts every embedded
+blob symbol resolves (an earlier build
 bug let all blobs link as address zero — see "Debugging notes").
 
 Optional pre-flight, no GPU needed: the QEMU/OVMF rig used during the port

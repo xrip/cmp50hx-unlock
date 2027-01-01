@@ -166,14 +166,14 @@ func regTaskOnly() {
 	}
 	if err := setupGen2Task(); err != nil {
 		fmt.Println("[!]", err)
-		msgbox("50HX Installer", "Gen2 logon auto-start task registration failed:\n"+err.Error()+
+		msgbox("50HX Installer", "PCIe retrain at logon registration failed:\n"+err.Error()+
 			"\n\nPlease run as administrator and try again.", mbIconError)
 		os.Exit(1)
 	}
 	// v2.6.0: Run key = try once at logon (may fail if GPU isn't ready yet, silently cedes);
 	// SYSTEM task delays 20s to confirm. Both are serialized by gen2Main's single-instance mutex so they can't race for the driver.
 	setRunKey()
-	msgbox("50HX Installer", "Gen2 logon auto-start task registered.\nGen2 unlock will run automatically at next logon (silent, drivers are removed when done).", mbIconInfo)
+	msgbox("50HX Installer", "PCIe retrain at logon registered.\nThe configured target will run automatically at next logon (silent, drivers are removed when done).", mbIconInfo)
 }
 
 // selfElevate: when not admin, ShellExecute "runas" to relaunch self (triggers UAC); the parent exits.
@@ -728,7 +728,7 @@ func installEFI() bool {
 func install() {
 	fmt.Println("==============================================")
 	fmt.Println("  CMP 50HX Windows Unlock Installer v" + hxcore.ToolVersion)
-	fmt.Println("  Tensor unlock(EFI V70 + GSP enable) + PCIe Gen2 + auto-start")
+	fmt.Println("  Tensor unlock(EFI V70 + GSP enable) + PCIe Gen3 retrain with Gen2 fallback")
 	fmt.Println("==============================================")
 
 	if !isAdmin() {
@@ -835,7 +835,7 @@ func install() {
 	}
 
 	// 4. Driver install
-	fmt.Println("[4/8] Preparing Gen2 BYOVD drivers (ThrottleStop + WinRing0)...")
+	fmt.Println("[4/8] Preparing PCIe retrain BYOVD drivers (ThrottleStop + WinRing0)...")
 	installDrivers()
 
 	// 4.5 Defender precise exclusions (prevents antivirus from deleting driver files and breaking Gen2 auto-start)
@@ -860,13 +860,13 @@ func install() {
 	// v2.6.0: two-path mutex-serial design - Run key tries at logon + SYSTEM task delays 20s to confirm;
 	// the single-instance mutex (gen2AcquireSingleInstance) keeps both paths from entering the driver-load critical section at once.
 	// The Run key, running with normal user permissions, cannot 'sc start' a driver -> automatically deferred to the SYSTEM task (silent).
-	fmt.Println("[7/8] Register Gen2 logon auto-start (SYSTEM task + Run key, mutex-serial)...")
+	fmt.Println("[7/8] Register PCIe retrain at logon (SYSTEM task + Run key, mutex-serial)...")
 	setRunKey()
 	if err := setupGen2Task(); err != nil {
 		// v2.6.0: the task is the lifeline of the Gen2 chain; a registration failure must be visible to the user with a one-click repair
 		fmt.Println("[!]", err)
-		msgbox("50HX Installer (Gen2 auto-start registration failed)",
-			"Gen2 logon auto-start task registration failed - after logon Gen2 will not auto-unlock.\n\n"+
+		msgbox("50HX Installer (PCIe retrain registration failed)",
+			"PCIe retrain at logon was not registered. The link will not retrain automatically after logon.\n\n"+
 				"Please right-click and run as administrator once:\n"+
 				"  50HXInstaller.exe -task\n\n"+
 				"The rest of the install steps are done.", mbIconWarn)
@@ -881,7 +881,7 @@ func install() {
 		fmt.Println("      follow the [5/8] popup guide (mbr2gpt / manual deploy) and re-run this installer afterwards.")
 	}
 	fmt.Println("  GSP enabled: the driver takes over the GPU in GSP-RM mode, no more black screen / driver drop after unlock")
-	fmt.Println("  After logon: Gen2 auto-unlock (registered auto-start, no window, silent)")
+	fmt.Println("  After logon: PCIe Gen3 retrain with Gen2 fallback (registered auto-start, silent)")
 	fmt.Println("  [!] PCIe is not retrained during install; it runs after reboot at logon (to avoid GPU driver conflicts)")
 	fmt.Println("  After reboot verification: double-click 50HXCheck.exe to view the unlock status (SS0=0x88888888 means success)")
 	fmt.Println("  If test signing was just enabled: please reboot once first so the driver can load")
@@ -900,10 +900,10 @@ func install() {
 	} else {
 		efiNote = "[!] This session the EFI compute unlock was not deployed (see popup / log above for the reason):\n" +
 			"  - Compute will not unlock; follow the guidance and re-run the installer afterwards\n" +
-			"  - Gen2 auto-start is registered and is unaffected\n"
+			"  - PCIe retrain at logon is registered and is unaffected\n"
 	}
 	msgbox("50HX Installer (Installation done)",
-		"OK Installation done! "+map[bool]string{true: "After reboot the unlock will run automatically.", false: "Gen2 is partially ready."}[efiOK]+"\n\n"+
+		"OK Installation done! "+map[bool]string{true: "After reboot the unlock will run automatically.", false: "PCIe retrain is ready; the pre-OS unlock still needs setup."}[efiOK]+"\n\n"+
 			efiNote +
 			"\nAfter reboot and entering the system:\n"+
 			"  - Double-click 50HXCheck.exe in the same directory to verify - it displays\n"+
@@ -914,7 +914,7 @@ func install() {
 			"- Fast Startup and PCIe link power saving (ASPM) are automatically disabled:\n"+
 			"  the former ensures shutdown-then-power-on also goes through a full UEFI boot; the latter reduces idle downshifts to Gen1;\n"+
 			"  See README section 2.4 for restore instructions\n"+
-			"- After logon Gen2 auto-unlock (silent)\n\n"+
+			"- After logon PCIe Gen3 retrain with Gen2 fallback (silent)\n\n"+
 			"Detailed log: "+filepath.Join(os.TempDir(), "50HX_installer.log"),
 		mbIconInfo)
 }
@@ -972,7 +972,7 @@ func installDrivers() {
 //
 //	The driver service is registered as start=demand (manual); it must be started by -gen2 after logon.
 //	But -gen2 runs from the Run key with normal user permissions -> 'sc start' requires Administrator ->
-	//	"[SC] StartService: OpenService failed 5: Access is denied" -> the driver never starts
+		//	"[SC] StartService: OpenService failed 5: Access is denied" -> the driver never starts
 //	-> Gen2 always fails (user-visible symptom: compute unlock OK but Gen2 fails).
 //	Correct answer = keep demand (do NOT change to auto! see below), and elevate -gen2's run permissions to
 //	SYSTEM: register a SYSTEM scheduled task (trigger at logon + delay 30s) that runs -gen2 -silent,
@@ -1152,7 +1152,7 @@ func setRunKey() {
 	}
 	// Note: this is only the HKCU Run key (auxiliary channel, tries at logon); the SYSTEM scheduled task is the authoritative channel.
 	// Do not print "Gen2 registered" so the success hint from setupGen2Task below is not confused.
-	fmt.Println("  Gen2 Run key written (HKCU, tries at logon; SYSTEM task is the authoritative channel): " + abs)
+	fmt.Println("  PCIe retrain Run key written (HKCU, SYSTEM task is the authoritative channel): " + abs)
 }
 
 // setupGen2Task: v2.4.6 core - register a SYSTEM scheduled task that, at logon (delayed 20s),
@@ -1201,7 +1201,7 @@ func setupGen2Task() error {
 		// Authoritative verdict = exit code 0. The task is written to the scheduler service (the "SUCCESS/success" string is unreliable on Chinese machines - do not depend on it).
 		// Only a non-zero exit code counts as a real failure; exit code 0 is always treated as success, with no second query (avoids false reports from the submit-delay race).
 		if cerr == nil {
-			fmt.Println("  Gen2 task registered (SYSTEM, logon delay 20s, silent): " + abs)
+			fmt.Println("  PCIe retrain task registered (SYSTEM, logon delay 20s, silent): " + abs)
 			return nil
 		}
 		lastErr = strings.TrimSpace(out)
@@ -1691,18 +1691,18 @@ func gen2Main() {
 			txt += "still at Gen1, unlock failed (see log)."
 			icon = mbIconError
 		}
-		msgbox("50HX Gen2", txt, icon)
+		msgbox("50HX PCIe retrain", txt, icon)
 	}
 }
 
 // ---------- v3.0.1: resident guardian (started by the logon task with -guard when the driver policy is resident) ----------
-// Every 1 minute, read the GPU target speed TLS: if TLS>=2 leave it alone (idle downshift to Gen1 is normal power saving);
-// if TLS falls back below <2 the unlock configuration was lost (e.g. GPU reset / driver reloaded) -> automatically re-run a full unlock.
+// Every minute, compare TLS with the configured PCIe target. Leave the link alone when TLS meets the target.
+// If TLS falls below the target, run the PCIe retrain again.
 // The process stays resident with the logon task; logoff / task end / uninstall stops it. The guardian retry does not preclude the one-shot retry task.
 const gen2GuardInterval = 1 * time.Minute
 
 func residentGuard() {
-	fmt.Println("[guardian] resident guardian started: every 1 minute checks the Gen2 target (TLS); if the configuration is lost (TLS<2) it automatically retrains; stops on logoff or task end.")
+	fmt.Println("[guardian] resident guardian started: checks the configured PCIe target every minute and retrains if TLS falls below it; stops on logoff or task end.")
 	for {
 		time.Sleep(gen2GuardInterval)
 		st := hxcore.ReadUnlockStateV2(0, 0)
@@ -2097,7 +2097,7 @@ func gen2VerdictHard(gpuBDF uint32, cur uint32, gen uint32, success bool) {
 			txt += "still at Gen1, fallback did not succeed (see log)."
 			icon = mbIconError
 		}
-		msgbox("50HX Gen2", txt, icon)
+		msgbox("50HX PCIe retrain", txt, icon)
 	}
 }
 

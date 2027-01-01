@@ -15,9 +15,13 @@ cd "$(dirname "$0")"
 # LoadOptions, so test builds default the probe at compile time:
 # --display = snapshot-only (DISPLAY_SNAP_DEFAULT, zero writes),
 # --display-write = write attempt (DISPLAY_PROBE_DEFAULT). Load-option
-# tokens `dispprobe`/`dispsnap` still override. Default build unchanged.
+# tokens `dispprobe`/`dispsnap` still override.
+# --codec-rt: production build that opens the six fuse gates, enables NVDEC/
+# NVENC and RT/TTU with guarded writes, then closes the gates.
 DISPLAY_BUILD=0
+CODEC_RT_BUILD=0
 DISPLAY_DEF=""
+CODEC_RT_DEF=""
 DISPLAY_OUT=50HXUNLK_DISPLAY.EFI
 if [ "${1:-}" = "--display" ]; then
     DISPLAY_BUILD=1
@@ -26,6 +30,9 @@ elif [ "${1:-}" = "--display-write" ]; then
     DISPLAY_BUILD=1
     DISPLAY_DEF="-DDISPLAY_PROBE_DEFAULT"
     DISPLAY_OUT=50HXUNLK_DISPLAY_WRITE.EFI
+elif [ "${1:-}" = "--codec-rt" ]; then
+    CODEC_RT_BUILD=1
+    CODEC_RT_DEF="-DCODEC_RT_DEFAULT"
 fi
 
 EFI_INC="${EFI_INC:-/usr/include/efi}"
@@ -50,7 +57,7 @@ gcc -c -O2 -fno-stack-protector -fpic -ffreestanding \
     -fshort-wchar -mno-red-zone -maccumulate-outgoing-args \
     -fno-builtin -fno-strict-aliasing -Wno-unused-function \
     -I "$EFI_INC" -I "$EFI_INC/x86_64" \
-    $DISPLAY_DEF \
+    $DISPLAY_DEF $CODEC_RT_DEF \
     -DGNU_EFI_USE_MS_ABI -DDIRECT_SEC2 -DRELEASE_BUILD -DVBIOS_DUMP \
     -o "$OBJ" "$SRC"
 
@@ -85,6 +92,11 @@ if [ "$DISPLAY_BUILD" = 1 ]; then
     # Display-gates payload: Gen3 blocks + FLOORSWEEP_PLM + 3 PMGR gates
     # (see patch_v67_display_gates.py). Experimental; used only by the
     # opt-in `dispprobe` load option in unlock50x_v1.c.
+    python3 patch_v67_display_gates.py blobs/v67_payload.bin blobs/v67_payload_display.bin
+    embed v67_payload_display.bin v67_payload_bin
+elif [ "$CODEC_RT_BUILD" = 1 ]; then
+    # The codec+RT stage needs the same six pre-OS fuse gates as the
+    # display probe, but it closes those gates after its guarded writes.
     python3 patch_v67_display_gates.py blobs/v67_payload.bin blobs/v67_payload_display.bin
     embed v67_payload_display.bin v67_payload_bin
 else

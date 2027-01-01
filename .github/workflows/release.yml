@@ -27,7 +27,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential gnu-efi
           cd efi-unlock
-          bash ./build.sh
+          bash ./build.sh --codec-rt
           sha256sum 50HXUNLK.EFI | tee 50HXUNLK.EFI.sha256
 
       - name: Compose the Linux payload
@@ -180,21 +180,25 @@ jobs:
                   throw "missing tool dir: $(Join-Path $Tools $d)"
               }
           }
-          # winres_gen generates the .syso once (skipped if already present)
-          if (-not (Test-Path (Join-Path $Tools 'inst50hx\rsrc_windows_amd64.syso'))) {
-              Push-Location (Join-Path $Tools 'winres_gen')
-              try { go build -o (Join-Path $Stage 'winres_gen.exe') . }
-              finally { Pop-Location }
-              & (Join-Path $Stage 'winres_gen.exe') -o (Join-Path $Tools 'inst50hx\rsrc_windows_amd64.syso')
-          }
+          # Regenerate the .syso so the file version matches this release.
+          Push-Location (Join-Path $Tools 'winres_gen')
+          try { go build -o (Join-Path $Stage 'winres_gen.exe') . }
+          finally { Pop-Location }
+          if ($LASTEXITCODE -ne 0) { throw "winres_gen build failed with exit code $LASTEXITCODE" }
+          $WinresExe = Join-Path $Stage 'winres_gen.exe'
+          & $WinresExe (Join-Path $Tools 'inst50hx\rsrc_windows_amd64.syso')
+          if ($LASTEXITCODE -ne 0) { throw "winres_gen failed with exit code $LASTEXITCODE" }
+          Remove-Item -LiteralPath $WinresExe -Force
           foreach ($t in @(
               @{ Name = '50HXInstaller.exe';   Dir = 'inst50hx' },
               @{ Name = '50HXUninstaller.exe'; Dir = 'uninstall50x' },
               @{ Name = '50HXCheck.exe';       Dir = 'check50x' }
           )) {
               Push-Location (Join-Path $Tools $t.Dir)
-              try { go build -a -trimpath -ldflags='-H=windowsgui -s -w' -o (Join-Path $Stage $t.Name) . }
-              finally { Pop-Location }
+              try {
+                  go build -a -trimpath '-ldflags=-H=windowsgui -s -w' -o (Join-Path $Stage $t.Name) .
+                  if ($LASTEXITCODE -ne 0) { throw "go build failed for $($t.Name) with exit code $LASTEXITCODE" }
+              } finally { Pop-Location }
           }
           # payload pieces
           Copy-Item -Recurse -Force (Join-Path $W 'efi-unlock-windows\gen2\*') $Stage
@@ -257,21 +261,24 @@ jobs:
             **Windows** — download `cmp50hx-unlock-windows.zip`, unzip, then:
             right-click `50HXInstaller.exe` → *Run as administrator* → *Install*
 
-            Both ship the same UEFI compute unlock (FP32 31.7x / DP4A 28.4x
-            over the locked stock driver, zero Xid; A/B matrix:
-            efi-unlock/runs/20260910-ab-stock-vs-efi.md).
+            **New in v1.1.23:** the shared pre-OS EFI now enables the compute
+            path, PCIe Gen3, NVDEC0, NVENC0, and RT/TTU. Codec and RT writes
+            run only after the fuse-gate checks pass. They are volatile shadow
+            writes; the EFI does not write OTP or flash the VBIOS. The Linux
+            NVUU second-stage path remains available. The Windows installer
+            runs the BYOVD Gen3 retrain at logon, with Gen2 fallback.
 
-            **New in v1.2.0 — PCIe Gen3 unlock (TU102):** the EFI opens the
-            PCIe privilege gates and clears the three Gen3-disable fuse
-            shadows pre-OS (volatile, no OTP writes); the installer applies
-            the Gen3 policy (incl. the PRIV_MISC_1 bit31 gate) and trains
-            8 GT/s via RM SET_PCIE_SPEED in forced P8, falling back to Gen2
-            where 8 GT/s does not train. Verified on hardware: Gen3 x16,
-            pinned copies ~11 GB/s (Gen1 baseline ~3.3 GB/s). Windows:
-            `50HXInstaller.exe -gen3` (or register the logon task with
-            `-task` for automatic training at every logon; `-gen2only`
-            restores Gen2-only). Linux: patched module defaults to Gen3
-            with Gen2 fallback (`cmp50_pcie_gen3=0` for Gen2-only).
+            The integrated EFI was tested on the 2027-01-01 Linux server before
+            Ubuntu loaded. Codec, RT/TTU, FFmpeg, and ray-query checks passed on
+            the card it selected. The three-card Blender 4.2 OptiX scores came
+            from the separate Linux NVUU all-gates codec+RT chain at 170 W,
+            +200 MHz core, and +1000 MHz memory. The Windows package was built
+            and smoke-tested. A Windows CMP 50HX was not available for a Windows
+            live boot test. The Windows EFI path keeps the current single-card
+            per-launch scope.
+
+            Blender RTX 2080 Ti comparison is an external public median, not
+            a local measurement. Results and limits are in `docs/RT_UNLOCK.md`.
 
             Requires UEFI boot
             with Above 4G Decoding on. Secure Boot can stay on: sign the EFI

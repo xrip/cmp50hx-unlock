@@ -1,9 +1,11 @@
 # CMP 50HX Windows EFI unlock (efi-unlock-windows)
 
-Windows installer for the same pre-OS compute unlock that lives in
-[`../efi-unlock/`](../efi-unlock/README.md) for Linux. **One EFI binary +
-one installer + one Gen2 BYOVD runtime** — no kernel patches needed
-beyond the vendor driver.
+Windows installer for the same pre-OS EFI used by the Linux source build in
+[`../efi-unlock/`](../efi-unlock/README.md). The release EFI enables compute,
+PCIe Gen3, NVDEC0, NVENC0, and RT/TTU before Windows starts. The installer
+also runs PCIe Gen3 retraining at logon, with Gen2 fallback. **One EFI binary,
+one installer, and one BYOVD runtime** — no kernel patch is needed beyond the
+vendor driver.
 
 Ported from [PZH1gdmu/CMP40HX-Unlock](https://github.com/PZH1gdmu/CMP40HX-Unlock)
 v3.0.0 (MIT). The Go sources and the BYOVD Gen2 runtime are taken directly
@@ -16,25 +18,32 @@ same MIT notice from `../efi-unlock/LICENSE-40HX-UNLOCK`.
 
 ## What it does
 
-1. **EFI unlock** (pre-OS, on every boot): writes the EFI to
+1. **EFI unlock** (pre-OS, on every boot): runs the compute and Gen3 path, then
+   applies guarded NVDEC/NVENC and RT/TTU fuse-shadow writes. It writes the EFI to
    `\EFI\50HX\50HXUNLK.EFI` (BCD path) and `\EFI\Boot\bootx64.efi`
    (firmware fallback path), backs up any existing bootx64.efi to
    `bootx64.efi.50hx.bak`, creates the `50HX Unlock` UEFI boot entry,
    and — on every login — chains it first in BootOrder.
-2. **Gen2 PCIe** (BYOVD at logon, with a scheduled task for resilience):
+2. **Gen3/Gen2 PCIe retrain** (BYOVD at logon, with a scheduled task for resilience):
    loads two pre-signed drivers (`WinRing0x64.sys` for PCI config,
    `ThrottleStop.sys` for arbitrary physical memory), writes the
-   protected PCIe policy registers on the 50HX, sets TLS=5 GT/s on GPU
-   and root port, and retrains. Drivers uninstall when done by
-   default (cleanest for games / anti-cheat); a resident-guardian mode
-   re-checks every minute.
+   protected PCIe policy registers on the 50HX, sets the GPU and root-port
+   target, and retrains. The target defaults to Gen3 and falls back to Gen2
+   when the Gen3 link does not train. `-gen2only` selects Gen2-only mode.
+   Drivers uninstall when done by default; a resident-guardian mode re-checks
+   every minute.
 3. **Uninstall** removes everything (boot entry, EFI binary,
    backup, registry, drivers, scheduled tasks, ProgramData cache).
 
+The EFI selects one CMP 50HX per launch, matching the current Windows path. The
+integrated codec/RT stage was hardware-tested before Linux boot on the server.
+The Windows Boot Manager path was built but not live-tested on Windows CMP
+hardware.
+
 The installer runs entirely from the host, requires no internet, takes
 ~1 minute for the default install path, and the first-time success
-prints a clean "GSP enabled" / "Unlock EFI deployed" / "PCIe Gen2 trained"
-sequence.
+prints clear GSP and EFI status. At logon, it requests PCIe Gen3 and uses Gen2
+if Gen3 does not train.
 
 ## Prerequisite firmware settings
 
@@ -95,6 +104,15 @@ start. The EFI signature does not sign Windows or Linux kernel drivers.
 
 ## Build (on Windows, MSYS2/Ubuntu, or any Go-capable shell)
 
+Build the integrated EFI before you build the Windows tools:
+
+```bash
+bash efi-unlock/build.sh --codec-rt
+```
+
+The release workflow builds the same EFI and embeds it in `50HXInstaller.exe`.
+The `--codec-rt` build includes the guarded codec and RT/TTU writes.
+
 The Go toolchain cross-compiles trivially; the binary is a static Windows
 PE that needs no runtime. From `tools/winres_gen/` first (one-shot:
 
@@ -126,10 +144,10 @@ For a fully silent / scripted install:
 ```bat
 50HXInstaller.exe -y
 50HXInstaller.exe -silent
-50HXInstaller.exe -gen2          # one-shot Gen2 retrain (called by the logon task)
+50HXInstaller.exe -gen2          # one-shot retrain for the saved target; default is Gen3 with Gen2 fallback
 50HXInstaller.exe -status        # print current state, exit
 50HXInstaller.exe -uninstall     # clean removal
-50HXInstaller.exe -task          # register the Gen2 logon task only
+50HXInstaller.exe -task          # register the PCIe retrain logon task only
 ```
 
 A reboot after first install is required (the EFI is only effective on
@@ -140,13 +158,19 @@ unlock + chainload every time.
 
 After the next reboot, run `50HXCheck.exe` as Administrator. The window
 shows the unlock state (Compute line: `✓ Full unlock (SS0=0x88888888)`)
-and the PCIe state (line: `PCIe: Gen2 x4` = trained, `Gen1` = failed). For
+and the PCIe state. The retrain requests Gen3 by default and uses Gen2 if Gen3
+does not train. For
 an end-to-end check run `OpenCL.exe` (same as the 40HX tool's reference
 benchmark) and compare to the locked baseline in
 [`../efi-unlock/runs/20260910-ab-stock-vs-efi.md`](../efi-unlock/runs/20260910-ab-stock-vs-efi.md):
 a fully unlocked 50HX should show ~13.5 TFLOP/s FP32, ~48 TIOP/s INT8 DP4A.
 
-## PCIe Gen2 troubleshooting
+For codec and RT/TTU status, read `50hx_log.txt` at the ESP root. The integrated
+EFI reports `[codec] RESULT PASS` and `[RT/TTU] RESULT PASS` after it verifies
+the fuse-shadow readbacks. Those writes are volatile and run again at each
+boot.
+
+## PCIe Gen3/Gen2 retrain troubleshooting
 
 How the logon task works (v3.1.3): wait for `nvlddmkm` → wait for the XP3G
 privilege gate (`BAR0+0x8E1B0` = `0xFFFFFFFF`, only trusted once `BOOT_0`

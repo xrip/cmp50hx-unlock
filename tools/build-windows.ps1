@@ -5,14 +5,14 @@
 #
 # Usage:
 #   pwsh tools/build-windows.ps1 -Source . -Out cmp50hx-unlock-windows.zip
-#   pwsh tools/build-windows.ps1 -Source . -Out .\build\cmp50hx.zip -Version v0.1.30
+#   pwsh tools/build-windows.ps1 -Source . -Out .\build\cmp50hx.zip -Version v1.1.23
 #   pwsh tools/build-windows.ps1 -Source . -Out x.zip -SkipGo    # skip Go build (debug)
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]  [string]$Source,
     [Parameter(Mandatory = $true)]  [string]$Out,
-    [string]$Version = (git -C $Source describe --tags --always --dirty 2>$null; if (-not $?) { 'dev' } else { $LASTEXITCODE = 0; 'dev' }),
+    [string]$Version = '',
     [switch]$SkipGo = $false
 )
 $ErrorActionPreference = 'Stop'
@@ -28,9 +28,26 @@ Req pwsh
 if (-not $SkipGo) { Req go }
 
 $Source = (Resolve-Path $Source).Path
-$OutAbs = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Out))
+if (-not $Version) {
+    $described = & git -C $Source describe --tags --always --dirty 2>$null
+    if ($LASTEXITCODE -eq 0 -and $described) { $Version = $described.Trim() }
+    else { $Version = 'dev' }
+}
+Write-Host ">> package version: $Version" -ForegroundColor Cyan
+$OutPath = if ([System.IO.Path]::IsPathRooted($Out)) { $Out } else { Join-Path (Get-Location) $Out }
+$OutAbs = [System.IO.Path]::GetFullPath($OutPath)
 $Stage = Join-Path ([System.IO.Path]::GetTempPath()) ("cmp50hx-win-stage-" + [guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+
+function Remove-RecurseSafe([string]$p) {
+    $full = [System.IO.Path]::GetFullPath($p)
+    $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+    if (-not $full.StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not ([System.IO.Path]::GetFileName($full).StartsWith('cmp50hx-win-stage-', [System.StringComparison]::OrdinalIgnoreCase))) {
+        throw "refusing to remove unexpected staging path: $full"
+    }
+    if (Test-Path -LiteralPath $full) { Remove-Item -LiteralPath $full -Recurse -Force }
+}
 
 try {
     if (-not $SkipGo) {
@@ -44,7 +61,7 @@ try {
         #    payload (the long-standing issue #24 driver copy failures).
         $efiSrc = Join-Path $Source 'efi-unlock/50HXUNLK.EFI'
         if (-not (Test-Path $efiSrc)) {
-            throw "missing efi-unlock/50HXUNLK.EFI - run 'bash efi-unlock/build.sh' first"
+            throw "missing efi-unlock/50HXUNLK.EFI - run 'bash efi-unlock/build.sh --codec-rt' first"
         }
         $embedDir = Join-Path $Source 'efi-unlock-windows/tools/inst50hx/embed'
         New-Item -ItemType Directory -Force -Path $embedDir | Out-Null
@@ -80,29 +97,32 @@ try {
         $pstatedHash = (Get-FileHash $pstatedSrc -Algorithm SHA256).Hash
         Write-Host ">> synced embed nvidia-pstated.exe sha256: $pstatedHash" -ForegroundColor Cyan
 
-        # 1. winres_gen (one-shot, generates rsrc_windows_amd64.syso)
-        $winresSrc = Join-Path $Source 'tools/winres_gen'
+        # 1. Regenerate the resource so the installer file version matches this release.
+        $winresSrc = Join-Path $Source 'efi-unlock-windows/tools/winres_gen'
         $winresOut = Join-Path $Stage 'winres_gen.exe'
         Write-Host ">> building winres_gen" -ForegroundColor Cyan
         Push-Location $winresSrc
         try { go build -o $winresOut . } finally { Pop-Location }
-        if (-not (Test-Path (Join-Path $Source 'tools/inst50hx/rsrc_windows_amd64.syso'))) {
-            Write-Host ">> generating rsrc_windows_amd64.syso" -ForegroundColor Cyan
-            & $winresOut -o (Join-Path $Source 'tools/inst50hx/rsrc_windows_amd64.syso')
-        }
+        if ($LASTEXITCODE -ne 0) { throw "winres_gen build failed with exit code $LASTEXITCODE" }
+        Write-Host ">> generating rsrc_windows_amd64.syso" -ForegroundColor Cyan
+        & $winresOut (Join-Path $Source 'efi-unlock-windows/tools/inst50hx/rsrc_windows_amd64.syso')
+        if ($LASTEXITCODE -ne 0) { throw "winres_gen failed with exit code $LASTEXITCODE" }
+        Remove-Item -LiteralPath $winresOut -Force
 
         # 2. three Go tools (-H=windowsgui so no console window)
         $ldflags = '-H=windowsgui -s -w'
         $tools = @(
-            @{ Name = '50HXInstaller.exe';   Dir = 'tools/inst50hx' },
-            @{ Name = '50HXUninstaller.exe'; Dir = 'tools/uninstall50x' },
-            @{ Name = '50HXCheck.exe';       Dir = 'tools/check50x' },
+            @{ Name = '50HXInstaller.exe';   Dir = 'efi-unlock-windows/tools/inst50hx' },
+            @{ Name = '50HXUninstaller.exe'; Dir = 'efi-unlock-windows/tools/uninstall50x' },
+            @{ Name = '50HXCheck.exe';       Dir = 'efi-unlock-windows/tools/check50x' }
         )
         foreach ($t in $tools) {
             Write-Host ">> building $($t.Name)" -ForegroundColor Cyan
             Push-Location (Join-Path $Source $t.Dir)
-            try { go build -a -trimpath -ldflags=$ldflags -o (Join-Path $Stage $t.Name) . }
-            finally { Pop-Location }
+            try {
+                go build -a -trimpath "-ldflags=$ldflags" -o (Join-Path $Stage $t.Name) .
+                if ($LASTEXITCODE -ne 0) { throw "go build failed for $($t.Name) with exit code $LASTEXITCODE" }
+            } finally { Pop-Location }
         }
     } else {
         # When skipping the Go build, expect pre-built tools at expected paths.
@@ -121,7 +141,7 @@ try {
 
     # 3. bundle: copy Gen2 BYOVD runtime + EFI + docs
     Write-Host ">> bundling runtime + EFI + docs" -ForegroundColor Cyan
-    $gen2Src = Join-Path $Source 'gen2'
+    $gen2Src = Join-Path $Source 'efi-unlock-windows/gen2'
     if (Test-Path $gen2Src) {
         Copy-Item -Recurse -Force (Join-Path $gen2Src '*') $Stage
     } else {
@@ -163,8 +183,4 @@ try {
 }
 finally {
     if (Test-Path $Stage) { Remove-RecurseSafe $Stage }
-}
-
-function Remove-RecurseSafe([string]$p) {
-    if (Test-Path $p) { Remove-Item -Recurse -Force $p }
 }
