@@ -5,7 +5,7 @@
 #
 # Usage:
 #   pwsh tools/build-windows.ps1 -Source . -Out cmp50hx-unlock-windows.zip
-#   pwsh tools/build-windows.ps1 -Source . -Out .\build\cmp50hx.zip -Version v1.1.23
+#   pwsh tools/build-windows.ps1 -Source . -Out .\build\cmp50hx.zip -Version v2.0.0
 #   pwsh tools/build-windows.ps1 -Source . -Out x.zip -SkipGo    # skip Go build (debug)
 
 [CmdletBinding()]

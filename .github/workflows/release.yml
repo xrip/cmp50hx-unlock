@@ -261,7 +261,7 @@ jobs:
             **Windows** — download `cmp50hx-unlock-windows.zip`, unzip, then:
             right-click `50HXInstaller.exe` → *Run as administrator* → *Install*
 
-            **New in v1.1.23:** the shared pre-OS EFI now enables the compute
+            **New in v2.0.0:** the shared pre-OS EFI now enables the compute
             path, PCIe Gen3, NVDEC0, NVENC0, and RT/TTU. Codec and RT writes
             run only after the fuse-gate checks pass. They are volatile shadow
             writes; the EFI does not write OTP or flash the VBIOS. The Linux
