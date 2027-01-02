@@ -53,6 +53,23 @@ PES_OPT and PES_CP both read zero on bus 03 and 0x3 on bus 04.
 The controls do not distinguish a fault in the shared hardware from a problem reactivating a disabled GPC.
 Check the pre-edit masks on every reboot. These results do not establish warm recovery after a GPU fault.
 
+### Matched PES experiment after v2.2.0
+
+RC8 normally keeps the disable bits of empty PES groups when it reactivates a GPC.
+On bus 04, a one-time loader cleared all three GPC0 PES bits in both OPT and CP.
+Only TPC5 was active in GPC0. The hardware restored the two empty groups' disable bits in CTRL and STATUS after reset.
+
+| Bus and trial | GPC0 TPC disable mask | PES OPT / CP | PES CTRL / STATUS | CUDA result |
+|---|---:|---:|---:|---|
+| 03, factory-active GPC0 | 0x1f | 0 / 0 | 3 / 3 | 62 SMs, correct arithmetic |
+| 04, normal RC8 | 0x1f | 3 / 3 | 3 / 3 | Census error 715 |
+| 04, experimental loader | 0x1f | 0 / 0 | 3 / 3 | Illegal instruction, census error 715 |
+
+The complete post-reset topology records matched on bus 03 and the experimental bus 04 run.
+Bus 04 still logged Xids 109 and 13. The subsequent census also triggered an MMU fault (Xid 31).
+Clearing OPT and CP alone did not restore execution. This result does not isolate a physical fault.
+The release retains the original PES policy.
+
 ## Earlier RC7 results
 
 These results came from server `192.168.1.224` with kernel `7.2.9-cmp50hx`, NVIDIA driver `610.43.03`, and NVUU RC7 based on commit `3aac8693a48d840b77b9b34a75f1a8cbae3bb8bf`.
