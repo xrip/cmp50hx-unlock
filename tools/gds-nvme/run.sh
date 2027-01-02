@@ -7,14 +7,28 @@ action=${1:-probe}
 die() { echo "$*" >&2; exit 1; }
 
 case "$action" in
-    probe|dry-run|install|uninstall|build-fs|bench) ;;
-    *) echo "Usage: cmp-gds [probe|dry-run|build-fs|install|uninstall|bench CUDA_INDEX WORKERS]"
+    probe|dry-run|install|uninstall|build-fs|exec|bench) ;;
+    *) echo "Usage: cmp-gds [probe|dry-run|build-fs|install|uninstall|exec PROGRAM ...|bench CUDA_INDEX WORKERS]"
        [[ "$action" == --help ]] && exit 0
        exit 2 ;;
 esac
 mkdir -p "$work"
 run=$(mktemp -d "$work/$action.XXXXXX")
-echo "Work directory: $run"
+echo "Work directory: $run" >&2
+cuda=${CUDA_HOME:-/usr/local/cuda}
+if [[ $action == exec || $action == bench ]]; then
+    library="$here/libcmp-direct.so"
+    if [[ ! -f $library ]]; then
+        library="$run/libcmp-direct.so"
+        cc -shared -fPIC -O2 -I"$cuda/include" "$here/direct.c" -o "$library" -lcuda -ldl -pthread
+    fi
+    if [[ $action == exec ]]; then
+        shift
+        (( $# )) || die "Specify an application"
+        export LD_PRELOAD="$library${LD_PRELOAD:+:$LD_PRELOAD}"
+        exec "$@"
+    fi
+fi
 cd "$run"
 
 fetch() {
@@ -28,19 +42,15 @@ bench)
     [[ $# == 3 && $2 =~ ^[0-9]+$ && $3 =~ ^(1|2|4|8|16)$ ]] || die "Specify CUDA index and 1, 2, 4, 8 or 16 workers"
     stats=/proc/driver/nvidia-fs/stats
     [[ -r $stats ]] || die "Load nvidia-fs with rw_stats_enabled=1 first"
-    cuda=${CUDA_HOME:-/usr/local/cuda}
     cc -O3 -fopenmp -I"$cuda/include" "$here/small.c" -L"$cuda/lib64" -lcufile -lcuda -ldl -o reader
     cc -O2 "$here/pattern.c" -o pattern
     ./pattern > pattern.bin
     sync pattern.bin
-    sed "s/^run 1$/run $2/" "$here/trial.gdb" > run.gdb
     cp "$stats" before
-    OMP_NUM_THREADS="$3" gdb -nx -batch -x run.gdb ./reader > reader.log 2>&1
+    LD_PRELOAD="$library" OMP_NUM_THREADS="$3" ./reader "$2" 2>&1 | tee reader.log
     cp "$stats" after
-    grep -F 'set=0 get=0 compat=0' reader.log
-    grep -F 'open=0 cuda=0' reader.log
-    grep -F "verified 134217728 bytes workers=$3 " reader.log
-    grep -F "PASS_NV503C_REGISTER device=$2 " reader.log
+    grep -qx 'compat=0' reader.log
+    grep -qF "verified 134217728 bytes workers=$3 " reader.log
     python3 - <<'PY'
 import re
 from pathlib import Path

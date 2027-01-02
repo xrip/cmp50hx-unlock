@@ -71,7 +71,8 @@ The suite installs the driver, idle governor, Gen3 trainer, SM tools and GDS too
 It can add a new EFI entry and replace the NVMe boot driver. Keep a rescue kernel.
 Check the summary before rebooting. Existing NVUU profiles stay in place.
 [SM screening](docs/SM-TPC-SCREENING.md) needs separate cold boots for disabled GPCs.
-[GDS](docs/GDS-NVME.md) currently works inside the supplied benchmark.
+Use `cmp-gds exec PROGRAM [ARGS...]` for [cuFile applications](docs/GDS-NVME.md).
+Automatic ReBAR sizing checks each GPU and bridge before requesting 32 GiB.
 
 ### Windows standard install
 

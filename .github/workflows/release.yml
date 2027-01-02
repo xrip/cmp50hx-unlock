@@ -262,8 +262,8 @@ jobs:
             On eligible hosts this changes EFI boot order and the NVMe boot driver.
             Keep a rescue kernel. Reboot after checking the installer summary.
             Existing NVUU profiles take priority. Testing disabled GPCs requires
-            independent cold boots. GDS uses a process-local GDB override in the
-            benchmark. See docs/GDS-NVME.md and docs/SM-TPC-SCREENING.md.
+            independent cold boots. Use cmp-gds exec with cuFile applications.
+            See docs/GDS-NVME.md and docs/SM-TPC-SCREENING.md.
             The smaller `cmp50hx-unlock-linux.run` installs only the EFI path.
 
             **Windows** — download `cmp50hx-unlock-windows.zip`, unzip, then:

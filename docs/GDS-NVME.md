@@ -9,7 +9,7 @@ the suite staged both modules. The automatic path needs a rescue kernel.
 The source installer adds `cmp-gds`. For the separate release archive,
 extract it and run `bash tools/gds-nvme/run.sh` in place of `cmp-gds`.
 The EFI installer does not enable GDS. Use x86-64 Linux, driver 610.43.03,
-CUDA 13.3 with cuFile headers, GCC with OpenMP, GDB, Git, curl, Python 3,
+CUDA 13.3 with cuFile headers, GCC with OpenMP, Git, curl, Python 3,
 kmod, make, matching kernel headers and sudo. Use a writable directory
 on the NVMe drive for CMP50HX_GDS_WORKDIR. It defaults to $HOME/tmp/cmp50hx-gds.
 Each command creates a directory with its logs and build files.
@@ -94,10 +94,35 @@ provides the iterator hooks. The probe registers the VMM allocation with
 NV503C using its owning RM device, following the
 [GeForce RDMA approach](https://github.com/mcornea/geforce-gpudirect-rdma).
 Without registration the persistent page call returned EINVAL.
-Without the GDB override cuFileBufRegister returned 5009 on every GPU.
-trial.gdb makes CUDA attribute 116 return true only inside the probe.
-Standard applications and gdscheck still see GDR as unsupported.
-The explicit install command only sets up the storage driver.
+The library sets the CUDA attribute 116 result for CMP 50HX when a client
+resolves the query through dlsym. The installed CUDA driver stays unchanged.
+The library registers aligned cuMemAlloc and cudaMalloc allocations and
+whole CUDA VMM mappings. It requires an identifiable RM allocation on the
+calling thread. Async pools, partial mappings and other driver versions
+have no validation. Use a dedicated process with trusted applications.
+
+## Run an existing application
+
+Run as the GPU user. Use the application's normal arguments.
+
+~~~sh
+cmp-gds exec /usr/local/cuda/gds/tools/gdsio -f /path/to/existing/file -d 1 -w 1 -s 128M -i 64K -x 0 -I 0 -m 0
+~~~
+
+Use an existing 128 MiB or larger file on NVMe. Check the readMiB delta
+in /proc/driver/nvidia-fs/stats. Both -m 0 and -m 1 added 128 MiB per run
+on each of the three reference GPUs. The benchmark disables compatibility
+mode explicitly. Other applications control their own fallback settings.
+A process that does ordinary file I/O still needs a cuFile integration.
+The launcher also supports applications that need GPUDirect memory
+registration without local NVMe. Network RDMA requires an RDMA device
+and a working peer-memory driver. The reference host has no RDMA NIC.
+
+On the reference host, the launcher's strict read check verified 128 MiB
+on each GPU. Bus 03 reached 931 MB/s with four workers, bus 04 reached
+981 MB/s with four, and bus 06 reached 218 MB/s with two. These are
+single runs including verification. All six unmodified gdsio runs used
+one worker and 64 KiB requests. Their rates ranged from 0.239 to 0.685 GiB/s.
 
 ## Repeat the boot trial on this server
 
@@ -145,33 +170,7 @@ modprobe --show-modversions ./nvidia-fs.ko | grep nvidia_p2p
 
 ## Repeat the measurement
 
-Copy tools/gds-nvme into a fresh directory under /home/xrip/tmp on the NVMe.
-Run there as the GPU user. The generator creates pattern.bin.
-Check CUDA indices against the PCI addresses in the output.
-
-```sh
-set -e
-cc -O2 pattern.c -o pattern
-./pattern > pattern.bin
-sync pattern.bin
-cc -O3 -fopenmp -I/usr/local/cuda/include small.c -L/usr/local/cuda/lib64 -lcufile -lcuda -ldl -o small
-for i in 1 2 0
-do
-    case "$i" in
-        1) export OMP_NUM_THREADS=4 ;;
-        2) export OMP_NUM_THREADS=4 ;;
-        0) export OMP_NUM_THREADS=2 ;;
-    esac
-    sed "s/run 1/run $i/" trial.gdb > gpu$i.gdb
-    cat /proc/driver/nvidia-fs/stats > before$i
-    gdb -nx -batch -x gpu$i.gdb ./small > read$i.log 2>&1
-    grep 'set=0 get=0 compat=0' read$i.log
-    grep 'verified 134217728 bytes' read$i.log
-    cat /proc/driver/nvidia-fs/stats > after$i
-    grep -E 'readMiB|dma-map|Bar1-map' before$i after$i
-done
-```
-
-Require a 128 MiB increase per GPU and no new errors. GDB exit status alone
-does not confirm success. The next normal warm reboot restores stock NVMe
-and removes the temporary nvidia-fs module. Never unload the root NVMe driver.
+Run cmp-gds bench 1 4, cmp-gds bench 2 4 and cmp-gds bench 0 2
+one at a time on this host. Each command checks the pattern and counters.
+The next normal warm reboot after the one-time trial restores stock NVMe.
+Never unload the root NVMe driver.

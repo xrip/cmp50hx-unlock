@@ -139,7 +139,7 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 log "installing build tools and kernel headers"
 apt-get update -y
-apt-get install -y build-essential curl patch xz-utils kmod binutils ca-certificates mokutil lsb-release python3 pciutils git clinfo gdb ocl-icd-libopencl1 efibootmgr
+apt-get install -y build-essential curl patch xz-utils kmod binutils ca-certificates mokutil lsb-release python3 pciutils git clinfo ocl-icd-libopencl1 efibootmgr
 apt-get install -y "linux-headers-${krel}" \
     || die "no linux-headers package for kernel ${krel}; install the matching headers first"
 
@@ -259,7 +259,16 @@ printf 'blacklist nouveau\n' > /etc/modprobe.d/cmp-unlock.conf
 # (set to 0 in /etc/modprobe.d/cmp50hx-unlock.conf for Gen2 only)
 # the external handoff checks NVUU state before it uses the stock GSP path
 # these NVIDIA registry options let RM accept the Gen3 speed request
-printf 'options nvidia cmp50_rebar_size=%s cmp50_pcie_gen3=1 cmp50_preunlocked_handoff=1 NVreg_EnablePCIeGen3=1 NVreg_RegistryDwords="RMPcieLinkSpeed=0x5"\n' "${rebar_selector}" \
+large_option=""
+if [[ $rebar_selector == 8 ]]; then
+    large_bdfs=$(nvidia-smi --query-gpu=pci.bus_id,memory.total --format=csv,noheader,nounits 2>/dev/null |
+        awk -F', *' '$2+0 > 16384 {print tolower(substr($1,length($1)-11))}' | paste -sd, -) || large_bdfs=""
+    if [[ -n $large_bdfs ]]; then
+        large_option=" cmp50_rebar_large=$large_bdfs"
+        log "Automatic 32 GiB candidates (subject to bridge space): $large_bdfs"
+    fi
+fi
+printf 'options nvidia cmp50_rebar_size=%s%s cmp50_pcie_gen3=1 cmp50_preunlocked_handoff=1 NVreg_EnablePCIeGen3=1 NVreg_RegistryDwords="RMPcieLinkSpeed=0x5"\n' "${rebar_selector}" "$large_option" \
     > /etc/modprobe.d/cmp50hx-unlock.conf
 log "BAR1 selector ${rebar_selector} ($(( 1 << (rebar_selector + 6) )) MiB)"
 depmod -a "${krel}"
@@ -322,6 +331,10 @@ gds_state="Requires CUDA 13.3 cuFile headers and a compatible NVMe host"
 if [[ -f "$install_dir/tools/gds-nvme/run.sh" ]]; then
     chmod 0755 "$install_dir/tools/gds-nvme/run.sh"
     ln -sf "$install_dir/tools/gds-nvme/run.sh" /usr/local/bin/cmp-gds
+    if [[ -f /usr/local/cuda/include/cufile.h ]]; then
+        cc -shared -fPIC -O2 -I/usr/local/cuda/include "$install_dir/tools/gds-nvme/direct.c" \
+            -o "$install_dir/tools/gds-nvme/libcmp-direct.so" -lcuda -ldl -pthread
+    fi
     if [[ -f /usr/local/cuda/include/cufile.h && -d /sys/class/nvme/nvme0 ]]; then
         gds_state="Build incomplete. See installer log"
         export CMP50HX_GDS_WORKDIR="$install_dir/cache/gds"

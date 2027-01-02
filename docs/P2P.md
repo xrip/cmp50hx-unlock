@@ -48,3 +48,17 @@ Notes:
 
 Full thread with lspci/ReBAR output and numbers:
 https://github.com/xrip/cmp50hx-unlock/issues/14
+
+## Automatic BAR1 sizing
+
+The installer passes PCI addresses for cards above 16 GiB to
+`cmp50_rebar_large` when nvidia-smi can report memory sizes.
+With selector 8, the driver keeps an existing 32 GiB BAR1 or requests
+32 GiB for a listed card with a dedicated bridge and sufficient aligned
+space for BAR1 and BAR3. Otherwise it requests 16 GiB. The card's
+advertised sizes and Linux PCI resource allocation still limit the result.
+The explicit --rebar-32g option requests selector 9 on every CMP card.
+
+The three reference bridge windows each held 16 GiB plus 32 MiB.
+Neither 20 GiB card qualified. The module built for 7.2.9-cmp50hx.
+The automatic 32 GiB branch still needs a live test on a larger window.

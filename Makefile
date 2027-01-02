@@ -59,7 +59,7 @@ suite:
 	python3 tools/build-suite.py
 
 gds:
-	tar -czf cmp50hx-gds-linux.tar.gz docs/GDS-NVME.md $(addprefix tools/gds-nvme/,run.sh small.c read.inc pattern.c trial.gdb)
+	tar -czf cmp50hx-gds-linux.tar.gz docs/GDS-NVME.md $(addprefix tools/gds-nvme/,run.sh small.c read.inc pattern.c direct.c)
 	sha256sum cmp50hx-gds-linux.tar.gz > cmp50hx-gds-linux.tar.gz.sha256
 
 release: $(INSTALLER) win gds suite
