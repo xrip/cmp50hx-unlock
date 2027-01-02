@@ -16,9 +16,9 @@ This repository builds and installs patched NVIDIA 610.43.03 open kernel modules
 ## What do I get?
 
 - Performance unlock: full-speed FP32 and DP4A on active SMs.
-- TPC unlock: the NVUU all-off path can expose healthy disabled TPCs. The tested cards reported 58 to 60 SM.
+- **SM and TPC.** The base profile exposed 58 to 60 SMs. Separate screening reached 70, 60 and 72 SMs. Results depend on the card.
 - PCIe unlock: the Linux trainer selects the highest generation that the GPU and upstream port support. The Windows BYOVD path targets Gen3 and falls back to Gen2 when Gen3 does not train.
-- ReBAR: 16 GiB by default, with an optional 32 GiB setting.
+- **ReBAR.** The driver checks bridge space before it requests 32 GiB on eligible cards. The test host retained 16 GiB per card.
 - 20 GB boards: the driver supports dynamic WPR ranges and passed tests with four 20 GB cards.
 - P2P: `nvidia-smi` reports `OK` for every peer pair on the test host. We did not measure peer transfer speed.
 - RT/TTU: the optional pre-OS second stage enables the hardware RT engines
@@ -29,6 +29,8 @@ This repository builds and installs patched NVIDIA 610.43.03 open kernel modules
 - NVDEC/NVENC: the same optional pre-OS second stage activates the single
   NVDEC0 and NVENC0 on TU102 after NVUU. See the
   [NVDEC/NVENC guide](docs/NVDEC_NVENC_UNLOCK.md).
+
+- **GPUDirect Storage.** The Linux launcher enables direct NVMe reads for compatible cuFile programs. Three cards verified 128 MiB each with CPU fallback disabled.
 
 ### Other items
 
@@ -61,9 +63,14 @@ The test used three CMP 50HX cards, NVIDIA 610.43.03, kernel `7.2.9-cmp50hx`, an
 
 ### Linux suite
 
-Download [cmp50hx-suite-linux.run](../../releases/latest/download/cmp50hx-suite-linux.run) and run:
+[What changed in v2.1.0](docs/RELEASE-2.1.0.md) · [All downloads](https://github.com/xrip/cmp50hx-unlock/releases/tag/v2.1.0)
+
+Use Ubuntu x86-64 with UEFI and Above 4G Decoding. Disable Secure Boot. Save your EFI configuration. Install matching kernel headers. Keep an internet connection available.
+
+Download [cmp50hx-suite-linux.run](https://github.com/xrip/cmp50hx-unlock/releases/download/v2.1.0/cmp50hx-suite-linux.run) and its [checksum](https://github.com/xrip/cmp50hx-unlock/releases/download/v2.1.0/cmp50hx-suite-linux.run.sha256). Run both commands.
 
 ```bash
+sha256sum -c cmp50hx-suite-linux.run.sha256
 sudo bash cmp50hx-suite-linux.run
 ```
 

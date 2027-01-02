@@ -1,6 +1,6 @@
 # Per-card TPC screening
 
-One TPC contains two SM. NVUU can select TPCs, but it cannot select one SM inside a TPC. This tool tests all 64 TPC masks for one disabled GPC.
+One TPC contains two SM. NVUU can select TPCs, but it cannot select one SM inside a TPC. The plan contains 64 masks for one disabled GPC. The scanner stops at the first passing nonzero mask.
 
 ## Current server results
 

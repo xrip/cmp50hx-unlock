@@ -251,48 +251,17 @@ jobs:
           name: cmp50hx-unlock-windows
           path: dist/windows
 
+      - uses: actions/checkout@v4
+        with:
+          path: notes
+          sparse-checkout: docs
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: "CMP 50HX unlock ${{ github.ref_name }}"
-          body: |
-            **Linux v2.1.0** — run `sudo bash cmp50hx-suite-linux.run` for the
-            patched driver, per-card Gen3 training, NVUU SM setup and GDS tools.
-            On eligible hosts this changes EFI boot order and the NVMe boot driver.
-            Keep a rescue kernel. Reboot after checking the installer summary.
-            Existing NVUU profiles take priority. Testing disabled GPCs requires
-            independent cold boots. Use cmp-gds exec with cuFile applications.
-            See docs/GDS-NVME.md and docs/SM-TPC-SCREENING.md.
-            The smaller `cmp50hx-unlock-linux.run` installs only the EFI path.
-
-            **Windows** — download `cmp50hx-unlock-windows.zip`, unzip, then:
-            right-click `50HXInstaller.exe` → *Run as administrator* → *Install*
-
-            **Included since v2.0.0** the shared pre-OS EFI now enables the compute
-            path, PCIe Gen3, NVDEC0, NVENC0, and RT/TTU. Codec and RT writes
-            run only after the fuse-gate checks pass. They are volatile shadow
-            writes; the EFI does not write OTP or flash the VBIOS. The Linux
-            NVUU second-stage path remains available. The Windows installer
-            runs the BYOVD Gen3 retrain at logon, with Gen2 fallback.
-
-            The integrated EFI was tested on the 2027-01-01 Linux server before
-            Ubuntu loaded. Codec, RT/TTU, FFmpeg, and ray-query checks passed on
-            the card it selected. The three-card Blender 4.2 OptiX scores came
-            from the separate Linux NVUU all-gates codec+RT chain at 170 W,
-            +200 MHz core, and +1000 MHz memory. The Windows package was built
-            and smoke-tested. A Windows CMP 50HX was not available for a Windows
-            live boot test. The Windows EFI path keeps the current single-card
-            per-launch scope.
-
-            Blender RTX 2080 Ti comparison is an external public median, not
-            a local measurement. Results and limits are in `docs/RT_UNLOCK.md`.
-
-            Requires UEFI boot
-            with Above 4G Decoding on. Secure Boot can stay on: sign the EFI
-            with your key and enroll its signer in firmware `db`; see the
-            Secure Boot section in the included README. Linux kernel module
-            signing is separate from signing the EFI application.
+          body_path: notes/docs/RELEASE-2.1.0.md
           files: |
             dist/linux/cmp50hx-suite-linux.run
             dist/linux/cmp50hx-suite-linux.run.sha256
