@@ -1,13 +1,14 @@
 # CMP 50HX unlock
 
+**FP32 rose from 0.427 to 19.189 TFLOPS (44.9×, +4,394%) on one CMP 50HX with all 72 SMs active.**
+
+**INT8 DP4A rose from 1.690 to 56.126 TIOP/s (33.2×, +3,221%).**
+
+These figures compare separate OpenCL-Benchmark runs on the same 10 GB card. The benchmark versions differed. We could not confirm identical clock settings. We did not isolate the gain from the 16 extra SMs.
+
+**PCIe on the test host.** Two cards reached Gen3 from Gen1 (2.5 → 8.0 GT/s or 2,500 → 8,000 MT/s per lane). The 72-SM card reached Gen2 x1 from Gen1 x1 (2.5 → 5.0 GT/s or 2,500 → 5,000 MT/s).
+
 Telegram community https://t.me/cmp50hx
-
-**Stock unlocks off → full unlock, same overclock: +3256% FP32 (33x) and +2592% DP4A (26x) across three cards.**
-
-**PCIe Gen3: 2.5→8.0 GT/s (2,500→8,000 MT/s), +220% per lane on two cards.**
-**PCIe Gen2: 2.5→5.0 GT/s (2,500→5,000 MT/s), +100% on the card capped at x1.**
-
-The three-card OpenCL A/B measured mean FP32 from 0.421 to 14.127 TFLOPS and DP4A from 1.663 to 44.755 TIOP/s. Both runs used 170 W, a +0 MHz core offset, and a +1000 MHz memory offset. The stock run used the stock driver and no unlock path.
 
 ## What is this?
 
@@ -38,26 +39,19 @@ This repository builds and installs patched NVIDIA 610.43.03 open kernel modules
 - The display-output probe is optional and experimental.
 - The idle governor and `cmp-tune` profiles manage power and clocks. They do not unlock hardware.
 
-## Maximum SM count and PCIe speed
+## Stock and full unlock on the same card
 
-The full TU102 design contains 72 SM. NVIDIA's [Turing whitepaper](https://images.nvidia.com/aem-dam/en-zz/Solutions/design-visualization/technologies/turing-architecture/NVIDIA-Turing-Architecture-Whitepaper.pdf) gives this die-level count. It is not a verified CMP 50HX unlock result.
+We enabled all six TPCs in GPC5 on card `0000:06:00.0`. A CUDA kernel ran on all 72 SMs. The driver logged no Xid errors.
 
-The highest NVUU all-off result tested on CMP 50HX cards is 60 SM. The tested cards exposed 58, 60, and 60 SM. Treat 60 as the best verified result for this route, not a guarantee for every card. The tested path did not enable the fully disabled GPC.
+| CMP 50HX · 10 GB | SM | FP32 TFLOPS | INT8 DP4A TIOP/s |
+|---|---:|---:|---:|
+| Stock driver | 56 | 0.427 | 1.690 |
+| Base unlock | 60 | 14.465 | 46.013 |
+| Full unlock | **72** | **19.189** | **56.126** |
 
-The Linux trainer chooses the maximum PCIe generation that both sides advertise. It verifies training on each card. It keeps a card at Gen2 when its GPU or upstream port cannot train at Gen3.
+The stock run used the standard driver and boot path. Both the stock and base runs used OpenCL-Benchmark `088a453` with the same overclock. We set 170 W, a +0 MHz core offset and a +1000 MHz memory offset. The separate 72-SM run used OpenCL-Benchmark v2.1.
 
-## Measured on one test system
-
-This A/B compared the stock driver and boot path with the full unlock path. Both runs kept the same overclock: 170 W, +0 MHz core, and +1000 MHz memory.
-
-| GPU BDF | SMs (stock → unlock) | PCIe link (stock → unlock) | FP32 TFLOPS (stock → unlock) | DP4A TIOP/s (stock → unlock) |
-|---|---:|---|---:|---:|
-| `0000:03:00.0` | 56 → 58 | Gen1 x16 → Gen3 x16 | 0.419 → 13.783 | 1.649 → 43.857 |
-| `0000:04:00.0` | 56 → 60 | Gen1 x16 → Gen3 x16 | 0.417 → 14.132 | 1.649 → 44.394 |
-| `0000:06:00.0` | 56 → 60 | Gen1 x1 → Gen2 x1 | 0.427 → 14.465 | 1.690 → 46.013 |
-| Mean | — | — | 0.421 → 14.127 (+3,256%) | 1.663 → 44.755 (+2,592%) |
-
-The test used three CMP 50HX cards, NVIDIA 610.43.03, kernel `7.2.9-cmp50hx`, and ProjectPhysX OpenCL-Benchmark at commit `088a4533ab92df18173ba73fa576b3e15d09a16d`. See the [full test method and PCIe notes](docs/LINUX-GEN3.md#full-stock-to-full-unlock-opencl-test).
+Individual screening yielded 70, 60 and 72 SMs across three cards. Enabling GPC0 caused faults on the 60-SM card. See the [stock comparison](docs/LINUX-GEN3.md#full-stock-to-full-unlock-opencl-test) and [per-card results](docs/SM-TPC-SCREENING.md).
 
 ## Quick install
 
