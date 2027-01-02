@@ -134,6 +134,17 @@ if [[ -n "${old_version}" && "${old_version}" != "${driver_version}" ]]; then
     log "note: driver ${old_version} is installed; it is replaced by ${driver_version}, reboot to switch fully"
 fi
 
+# Query VRAM before the installer replaces the running driver's user libraries.
+large_option=""
+if [[ $rebar_selector == 8 ]]; then
+    large_bdfs=$(nvidia-smi --query-gpu=pci.bus_id,memory.total --format=csv,noheader,nounits 2>/dev/null |
+        awk -F', *' '$2+0 > 16384 {print tolower(substr($1,length($1)-11))}' | paste -sd, -) || large_bdfs=""
+    if [[ -n $large_bdfs ]]; then
+        large_option=" cmp50_rebar_large=$large_bdfs"
+        log "Automatic 32 GiB candidates (subject to bridge space): $large_bdfs"
+    fi
+fi
+
 # --- 2. packages ------------------------------------------------------------
 
 export DEBIAN_FRONTEND=noninteractive
@@ -259,15 +270,6 @@ printf 'blacklist nouveau\n' > /etc/modprobe.d/cmp-unlock.conf
 # (set to 0 in /etc/modprobe.d/cmp50hx-unlock.conf for Gen2 only)
 # the external handoff checks NVUU state before it uses the stock GSP path
 # these NVIDIA registry options let RM accept the Gen3 speed request
-large_option=""
-if [[ $rebar_selector == 8 ]]; then
-    large_bdfs=$(nvidia-smi --query-gpu=pci.bus_id,memory.total --format=csv,noheader,nounits 2>/dev/null |
-        awk -F', *' '$2+0 > 16384 {print tolower(substr($1,length($1)-11))}' | paste -sd, -) || large_bdfs=""
-    if [[ -n $large_bdfs ]]; then
-        large_option=" cmp50_rebar_large=$large_bdfs"
-        log "Automatic 32 GiB candidates (subject to bridge space): $large_bdfs"
-    fi
-fi
 printf 'options nvidia cmp50_rebar_size=%s%s cmp50_pcie_gen3=1 cmp50_preunlocked_handoff=1 NVreg_EnablePCIeGen3=1 NVreg_RegistryDwords="RMPcieLinkSpeed=0x5"\n' "${rebar_selector}" "$large_option" \
     > /etc/modprobe.d/cmp50hx-unlock.conf
 log "BAR1 selector ${rebar_selector} ($(( 1 << (rebar_selector + 6) )) MiB)"
@@ -324,7 +326,7 @@ sm_dir="$install_dir/tools/sm-tpc-lab"
 chmod 755 "$sm_dir/sm_tpc_lab.py"
 ln -sf "$sm_dir/sm_tpc_lab.py" /usr/local/bin/cmp-sm
 sm_state="Setup incomplete. See installer log"
-if bash "$sm_dir/setup.sh" "$install_dir/backups" "$ts"; then
+if bash "$sm_dir/setup.sh" "$install_dir/backups" "$ts" "${large_bdfs:-}"; then
     sm_state="OpenCL and cmp-sm installed. See EFI status above"
 fi
 gds_state="Requires CUDA 13.3 cuFile headers and a compatible NVMe host"

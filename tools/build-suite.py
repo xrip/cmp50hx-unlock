@@ -6,13 +6,13 @@ from pathlib import Path
 import subprocess
 import tarfile
 
-files = "install.sh build.sh install-initramfs.sh patches verify cmp50hx linux-gen3 idle-governor tuning tools/gds-nvme tools/sm-tpc-lab docs/GDS-NVME.md docs/SM-TPC-SCREENING.md docs/LINUX-GEN3.md docs/P2P.md docs/RELEASE-2.1.0.md LICENSE".split()
+files = "install.sh build.sh install-initramfs.sh patches verify cmp50hx linux-gen3 idle-governor tuning tools/gds-nvme tools/sm-tpc-lab docs/GDS-NVME.md docs/SM-TPC-SCREENING.md docs/LINUX-GEN3.md docs/P2P.md docs/RELEASE-2.2.0.md LICENSE".split()
 archive = subprocess.check_output(["git", "-c", "core.autocrlf=false", "archive", "--format=tar", "HEAD", *files])
 payload = io.BytesIO()
 with tarfile.open(fileobj=io.BytesIO(archive)) as src, tarfile.open(fileobj=payload, mode="w:gz") as dst:
     for item in src:
         dst.addfile(item, src.extractfile(item) if item.isfile() else None)
-    version = b"v2.1.0\n"
+    version = b"v2.2.0\n"
     marker = tarfile.TarInfo("SUITE_VERSION")
     marker.size = len(version)
     dst.addfile(marker, io.BytesIO(version))

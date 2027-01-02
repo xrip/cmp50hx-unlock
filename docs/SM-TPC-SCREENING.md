@@ -2,7 +2,58 @@
 
 One TPC contains two SM. NVUU can select TPCs, but it cannot select one SM inside a TPC. The plan contains 64 masks for one disabled GPC. The scanner stops at the first passing nonzero mask.
 
-## Current server results
+## RC8 verification on 2027-01-02
+
+The scanner checks the target GPC in the post-FLR loader log for each nonzero mask.
+It also checks the unique SM IDs in Linux. A skipped edit cannot pass on SM count alone.
+Keep /boot/efi/loader.log readable by the SSH user.
+RC8 can skip an isolated TPC failure after a verified rollback.
+It still stops if it cannot verify the restored hardware state.
+
+We retained the working RC7 masks through two RC8 boots with [ReBAR placement](P2P.md).
+The CUDA census observed 70, 60 and 72 SMs. We did not repeat the FP32 benchmark.
+The 60-SM board still uses a closed GPC0. A warm reboot cannot isolate further masks.
+
+## RC8 follow-up on the same three cards
+
+The base profile left GPC1.TPC1 disabled on bus 03. An explicit
+`GPC1.TPC1` request in `tpc_unlock` cleared the remaining bit after reset.
+The same TPC was already active on the other two cards. Do not use this
+shared setting without checking each card's map.
+
+On bus 03, three CUDA passes each reached 72 distinct SMs.
+OpenCL-Benchmark v2.1 measured 18.850 FP32 TFLOPS and 54.862 DP4A TIOP/s.
+Ten additional integer checks each reached all 72 SMs without a mismatch.
+The same profile passed the arithmetic check after a cold start.
+
+| PCI bus | Active SMs | BAR1 | PCIe |
+|---|---:|---:|---|
+| 03 | 72 | 32 GiB | Gen3 x16 |
+| 04 | 60 | 32 GiB | Gen3 x16 |
+| 06 | 72 | 16 GiB | Gen2 x1 |
+
+On bus 04, each of the six individual GPC0 trials failed after a cold start.
+The RC8 tests for TPC2 through TPC5 returned CUDA error 715 and Xids 109 and 13.
+The four post-reset disable masks were 0x3b, 0x37, 0x2f and 0x1f.
+The driver reported TPC0 in each case. Those labels alone cannot identify
+which physical component failed. Keep GPC0 closed in the working profile.
+
+### GPC0 controls
+
+Bus 04 still failed with only GPC0.TPC5 active and the tuning services off.
+With GPC0.TPC0 active and GPC2.TPC0 closed, the loader reported 60 SMs.
+The driver logged repeated Xid 109 errors before the CUDA check.
+Thus the failure can occur without exceeding 60 SMs.
+
+On bus 03 we restricted the factory-active GPC0 to one TPC at a time.
+Both warm boots started with the same pre-edit TPC masks as the cold baseline.
+The TPC0 and TPC5 trials each reached 62 SMs with zero arithmetic errors.
+In the TPC5 trials, both cards reported STATUS_TPC[0] = 0x1f and PES_STATUS[0] = 0x3.
+PES_OPT and PES_CP both read zero on bus 03 and 0x3 on bus 04.
+The controls do not distinguish a fault in the shared hardware from a problem reactivating a disabled GPC.
+Check the pre-edit masks on every reboot. These results do not establish warm recovery after a GPU fault.
+
+## Earlier RC7 results
 
 These results came from server `192.168.1.224` with kernel `7.2.9-cmp50hx`, NVIDIA driver `610.43.03`, and NVUU RC7 based on commit `3aac8693a48d840b77b9b34a75f1a8cbae3bb8bf`.
 
@@ -12,7 +63,7 @@ These results came from server `192.168.1.224` with kernel `7.2.9-cmp50hx`, NVID
 | `0000:04:00.0` | 0 remains closed | `all-off` on active GPCs | 60/72 SM | 15.740 TFLOPS |
 | `0000:06:00.0` | 5 | `0x3f` | 72/72 SM | 19.189 TFLOPS |
 
-BDF03 has a fused `GPC1.TPC1` bit. That TPC stays disabled. The GPC4 row still passed at 70 SM.
+The RC7 profile left `GPC1.TPC1` disabled. The GPC4 row passed at 70 SM.
 
 BDF04/GPC0 failed two single-TPC tests after separate cold cycles. TPC0 read back as active at 62 SM, then caused Xid 109. TPC1 read back as active at 62 SM, then caused Xid 13 MMU NACKs across multiple GPCs and Xid 109. Six earlier single-TPC tests also failed. The logs do not isolate one defective SM.
 
@@ -113,9 +164,9 @@ OpenCL-Benchmark estimates PCIe generation from measured bandwidth and assumes x
 
 ## Build the final multi-card profile
 
-The pinned RC7 loader uses one shared GPC/TPC mask. The patch in `tools/sm-tpc-lab/nvuu-multi-bdf-tpc.patch` adds a comma-separated BDF allowlist. It also makes a requested GPC that is already active a no-op. This lets one config open different disabled GPC indices on different cards.
+The pinned RC8 loader uses one shared GPC/TPC mask. The patch in `tools/sm-tpc-lab/nvuu-multi-bdf-tpc.patch` adds a comma-separated BDF allowlist. It also makes a requested GPC that is already active a no-op. This lets one config open different disabled GPC indices on different cards.
 
-Apply the patch to NVUU commit `3aac8693a48d840b77b9b34a75f1a8cbae3bb8bf`. Then run:
+Apply the patch to NVUU commit `bcb392ef768c101e520447cb77a35af025fb11ce`. Then run:
 
 ```sh
 cargo test -p txini

@@ -261,7 +261,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: "CMP 50HX unlock ${{ github.ref_name }}"
-          body_path: notes/docs/RELEASE-2.1.0.md
+          body_path: notes/docs/RELEASE-2.2.0.md
           files: |
             dist/linux/cmp50hx-suite-linux.run
             dist/linux/cmp50hx-suite-linux.run.sha256

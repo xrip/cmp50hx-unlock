@@ -221,7 +221,7 @@ def remote_collect(
 ) -> dict:
     command = (
         f"python3 {remote_tool} collect --plan {remote_plan} --mask 0x{mask:02x} "
-        f"--opencl-benchmark {opencl_binary} --results {remote_results}"
+        f"--opencl-benchmark {opencl_binary} --results {remote_results} --loader-log /boot/efi/loader.log"
     )
     completed = host.ssh(command, timeout=300, allow_failure=True)
     if completed.returncode not in (0, 1) or not completed.stdout.strip():

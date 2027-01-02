@@ -34,7 +34,7 @@ disk=$(lsblk -ndo PKNAME "$part")
 num=$(cat "/sys/class/block/${part##*/}/partition")
 [[ -b /dev/$disk && $num =~ ^[0-9]+$ ]]
 efibootmgr > "$work/boot.before"
-fetch nvuu physicsdolphin/nv-uefi-unlocker 3aac8693a48d840b77b9b34a75f1a8cbae3bb8bf
+fetch nvuu physicsdolphin/nv-uefi-unlocker bcb392ef768c101e520447cb77a35af025fb11ce
 cd nvuu
 git apply "$here/nvuu-multi-bdf-tpc.patch"
 if ! command -v rustup >/dev/null; then
@@ -50,6 +50,17 @@ cd "$work/stage"
 test -s EFI/BOOT/BOOTX64.EFI
 grep -q '^chain_target' tx.ini
 printf '\nquadro = false\nselect_bdf = %s\ntpc_unlock = all-off\n' "$(IFS=,; echo "${cards[*]}")" >> tx.ini
+# TU102 can report no usable VRAM size until Linux loads the driver.
+pairs=()
+for card in "${cards[@]}"; do
+    case ",${3:-}," in
+        *",$card,"*) pairs+=("$card=15/9") ;;
+    esac
+done
+if (( ${#pairs[@]} )); then
+    printf 'rebar = 0/0,%s\n' "$(IFS=,; echo "${pairs[*]}")" >> tx.ini
+    printf 'rebar_route = auto\nrebar_realloc = auto\nacpi_widen = 0/0\n' >> tx.ini
+fi
 shopt -s nullglob
 files=(*.bin nvuu-stick.json tx.ini)
 for file in "${files[@]}" EFI/CMP50-SM/BOOTX64.EFI; do

@@ -7,6 +7,18 @@ import scan_max as scan
 
 
 class SmTpcLabTests(unittest.TestCase):
+    def test_verified_mask_requires_the_selected_card_and_verified_row(self):
+        log = """TX: ===== target 1/2: 10de:1e09 @ 0000:03:00.0 =====
+POST-FLR-TU10X: GPC-TPO EN_SW=0x1 STAT_GPC=0x0 STATUS_TPC=[0x2,0x0,0x0,0x0,0x0,0x0,0x0]
+POST-FLR-TU10X: GPC-TPO VERIFIED active_gpcs=6
+TX: ===== target 2/2: 10de:1e09 @ 0000:04:00.0 =====
+TPC-EDIT: SKIPPED
+"""
+        self.assertEqual(lab.verified_mask(log, "03:00.0", 0), 0x3D)
+        self.assertIsNone(lab.verified_mask(log, "04:00.0", 0))
+        self.assertIsNone(lab.verified_mask(log.replace("VERIFIED", "MISMATCH"), "03:00.0", 0))
+        self.assertIsNone(lab.verified_mask(log.replace("0x2,", "0xffffffff,"), "03:00.0", 0))
+
     def test_scan_defaults_to_warm_reboots(self):
         args = scan.build_parser().parse_args(
             ["--bdf", "03:00.0", "--gpc", "4", "--opencl-benchmark", "OpenCL-Benchmark"]

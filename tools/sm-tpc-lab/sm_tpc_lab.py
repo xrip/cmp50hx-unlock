@@ -97,9 +97,10 @@ def classify_evidence(
     observed = None if card is None else card.get("observed_sm_count")
     sm_ids = [] if card is None else card.get("sm_ids", [])
     census_pass = (
-        reported == expected_sms
+        0 < expected_sms <= 72
+        and reported == expected_sms
         and observed == expected_sms
-        and len(sm_ids) == expected_sms
+        and len(sm_ids) == len(set(sm_ids)) == expected_sms
     )
     benchmark_pass = (
         opencl_result.get("pass") is True
@@ -306,6 +307,29 @@ def run_census(bdf: str) -> subprocess.CompletedProcess:
         )
 
 
+def verified_mask(log: str, bdf: str, gpc: int) -> int | None:
+    # A matching SM total can hide a different physical TPC layout.
+    sections = re.split(r"TX: ===== target \d+/\d+: 10de:[0-9a-fA-F]{4} @ (\S+) =====", log)
+    for index in range(len(sections) - 2, 0, -2):
+        device, section = sections[index:index + 2]
+        if normalize_bdf(device) != normalize_bdf(bdf):
+            continue
+        match = re.search(
+            r"POST-FLR-TU10X: GPC-TPO EN_SW=0x1 STAT_GPC=(0x[0-9a-f]+).*?"
+            r"STATUS_TPC=\[([0-9a-fx,]+)\]", section
+        )
+        if not match or "POST-FLR-TU10X: GPC-TPO VERIFIED" not in section[match.end():]:
+            return None
+        rows = match[2].split(",")
+        if not 0 <= gpc < 6 or len(rows) < 6 or int(match[1], 16) & (1 << gpc):
+            return None
+        if not re.fullmatch(r"0x[0-9a-f]+", rows[gpc]):
+            return None
+        disabled = int(rows[gpc], 16)
+        return disabled ^ 0x3F if disabled <= 0x3F else None
+    return None
+
+
 def command_collect(args: argparse.Namespace) -> None:
     plan = load_plan(Path(args.plan))
     target = plan["target"]
@@ -370,6 +394,10 @@ def command_collect(args: argparse.Namespace) -> None:
     (artifacts / "kernel.log").write_text(kernel_text, encoding="utf-8")
 
     evidence = classify_evidence(bdf, expected_sms, census, opencl_result, kernel_text)
+    if args.loader_log and mask:
+        log = Path(args.loader_log).read_text(encoding="utf-8", errors="replace")
+        evidence["post_flr_mask"] = verified_mask(log, bdf, target["gpc"])
+        evidence["pass"] &= evidence["post_flr_mask"] == mask
     evidence["pass"] = evidence["pass"] and not opencl_error and kernel_available
     evidence.update(
         {
@@ -440,6 +468,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     collect = commands.add_parser("collect", help="run SM-ID census, OpenCL-Benchmark, and Xid checks")
     collect.add_argument("--plan", required=True)
+    collect.add_argument("--loader-log", help="require matching physical TPCs after FLR for nonzero masks")
     collect.add_argument("--mask", required=True)
     collect.add_argument("--opencl-benchmark", required=True)
     collect.add_argument("--results", required=True)
