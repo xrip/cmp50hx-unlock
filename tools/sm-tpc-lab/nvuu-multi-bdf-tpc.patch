@@ -1,0 +1,333 @@
+diff --git a/docs/tx-ini.md b/docs/tx-ini.md
+index 8d20156..90b2e5a 100644
+--- a/docs/tx-ini.md
++++ b/docs/tx-ini.md
+@@ -217,7 +217,7 @@ profile 专用）。
+ | `chain_target` | EFI 路径 | `chain-target.txt` | 站点解析不变 |
+ | `chain_target_disk` | GPT 分区 GUID（`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`，可带 `{}`）或 `hd(partN,sigGUID)`（loader 日志 `volume_tag` 格式；大小写不敏感） | `chain-target-disk.txt` | ini 严格解析（格式错误 = `INI-REFUSED`，零 GPU 写）。把链载候选卷限定到匹配的 **GPT 分区**：裸 GUID 忽略分区号，`hd(partN,sigGUID)` 同时要求分区号匹配；比较 HD 节点的分区 GUID 且要求 GPT format/type 均为 `0x02`，start/size 不参与。匹配卷同时作用于 `chain_target` 路径、BootOrder 解析、候选扫描与预载扫描；不匹配任何卷时记录日志并回退全卷扫描。**注意 UEFI HD 节点签名是分区 GUID（如 ESP 分区 GUID），不是整盘 GUID**；GUID/分区号可从 `ssdiag --inventory` 的 `PART:` 行（0.8.32+，`partN GUID=...`）、Windows `Get-Partition` 或制盘脚本安装目标列表取得（FAT32 的 GPT 分区 GUID 不会变短；MBR 无分区 GUID）。marker 文件首条可用行语义相同（无效值记录日志并忽略） |
+ | `prom_sha256` | 64 位十六进制 | `tx-prom-sha256.txt` | 站点解析（不符 = 拒） |
+-| `select_bdf` | BDF | `tx-select-bdf.txt` | 站点解析 |
++| `select_bdf` | BDF 或逗号分隔的 BDF 列表 | `tx-select-bdf.txt` | 任意一个 BDF 不存在时整组拒绝 |
+ | `fb_gb` | GiB 1..=64 | `tu10x-fb-gb.txt` | ini 严格 |
+ | `native_gop` | 卷上 GOP 模块路径 | `tx-native-gop.txt` | 站点探测 |
+ | `flush_lines` | 0..=4096 | `tx-flush-lines.txt` | ini 严格 |
+@@ -233,7 +233,7 @@ profile 专用）。
+ | `wpr` | `small` / `big` | `tx-small-wpr.txt`、`tx-big-wpr.txt` | ini 严格（枚举两值；与本表两 marker 任一同设 = 拒）。**语义（2026-11-30 起）**：small-WPR（960 KiB heap，Cyridd 40HX 配方）是 **Turing 默认**——attempt8 legacy 系统内接受（`GSP Firmware=N/A`，TU106 台架）；attempt7 的 GSP-ON 仅 loader 交棒级证据（无系统内 ssdiag，2026-12-02 勘误）。**2026-12-02：small-WPR×GSP 首次系统内测试（六写 stocktail 载荷）拒收；同日 B 轮同栈换 field-proven 10 写 pivot 载荷 → 接受，几何排除，拒收变量=六写载荷终端（首要嫌疑=跳过 `0xD27` PRI 清理）；B' 轮（pivot-6w-nofill `f7cd0778`）系统内绿，写集/`0xD27` 终端均被接受；B''-stackpivot 单变量轮 2026-12-03 系统内绿（`six-stackpivot`，FF38 派发不变 + 完整 `0xD27` 清理）——H2 定谳；small-WPR 可用于 GSP，六写用 `--gate six`（=stackpivot），stocktail 终端勿用**；`wpr = big` / `\tx-big-wpr.txt` 恢复 driver-exact 大堆（TU11x 判别或回归对照用）；`wpr = small` / `\tx-small-wpr.txt` 在 GA/AD 上强制小堆（无实证，实验臂）。两 marker 同时在盘 = 拒跑（loader init 二义检查，ini 机制之外） |
+ | `tpc_unlock` | `all-off`（裸键/空值等价）/ `all-off-def`（别名 `all-off+def`、`all`）/ 显式位置列表（如 `GPC1.TPC4,GPC2.TPC0`，可与自动模式逗号混写） | `\tx-tpc-unlock.txt`（空文件 = `all-off`） | **20 系全系 TPC fuse-shadow 解锁（2026-12-25）**：`all-off` 只解锁 `STATUS_OPT_TPC_GPC` 置位且 `DEFECTIVE`/`DISABLE_CP` 为 0 的主动屏蔽位（黄 `[OFF]`），保护缺陷位（红 `[DEF]`）；`all-off-def`/`all-off+def`/`all` **连同 DEF 一起解锁（明确有风险，显式允许）**。显式 `GPCx.TPCy` 解锁该位置（清 `OPT_TPC_GPCx_DISABLE`/`CTRL_OPT_TPC_GPCx`/`OPT_TPC_GPCx_DEFECTIVE`/`OPT_TPC_GPCx_DISABLE_CP` 对应位，含 DEF 位置）。**无 PCI ID / 型号 gate**：按 `PMC_BOOT_0` 芯片 ID 选 TU102/TU104/TU106/TU116/TU117 几何，直接读活体寄存器；要求 `--features tx` 与 20 系 `all-gates` 金标 payload（`v67-tu10x-four-plm.bin`，SHA-256 `91065d95…`，8 扇 PLM 门全开；制盘默认即 `all-gates`，`-Tu10xPayload ss`/`--tu10x-payload ss` 的历史 2 写金标不带门，若与 TPC 阶段同用，loader 会在任何 GPU 事务前直接拒绝该卡）。位置语法大小写不敏感：`GPC1.TPC4`、`GPC1/TPC4`、`GPC1:TPC4`、`1.4`、`GPC1,TPC4`、`GPC1 TPC4`；marker 内容支持 `#` 注释。非法 token、模式冲突、越出 die 几何、与 `tpc_lock` 同位冲突、或在非 Turing / 无剩余活动 GPC 时把活 GPC 的 TPC 全关空 = 零写拒绝；Turing 上 `tpc_lock` 造成单/多路活 GPC 全空会自动转两段式 FLR（见 `tpc_lock`）。与旧 `\tx-tpc-probe.txt` 及 `cmp_gen3` 互斥；无变更计划零写返回。Row-0 sense/恢复、读回验证与错误回滚同 `cmp-fuse-shadow.md` §11；绝不写 `FUSE_WDATA`/`CMD_WRITE` |
+ | `tpc_lock` | 显式位置列表（`GPC1.TPC4,...`；不接受模式，空值/裸键拒绝） | `\tx-tpc-lock.txt` | **TPC 锁回（2026-12-25）**：对选定位置置 `OPT_TPC_GPCx_DISABLE` 与 `CTRL_OPT_TPC_GPCx` 对应位（读回要求 `STATUS` 对应位变 1、活动 TPC 数按预期下降）。与 `tpc_unlock` 同一事务内合并执行：**显式 `tpc_lock` 优先于自动模式**（`tpc_unlock = all-off` + `tpc_lock = GPC1.TPC4` = 自动解锁所有 OFF，但保留 GPC1.TPC4 关闭）；同一位置的显式 unlock token 与 lock token 冲突 = 零写拒绝；Turing 上若计划用 `tpc_lock` 把某活 GPC 的全部 TPC 关空，核心置 `lock_emptied_gpcs` 与 `topology_refresh_pending`，把该 GPC 从期望活动拓扑扣除后走两段式 FLR（TU10x 原厂签名复原→PCIe FLR→post-FLR 拓扑复核→Pass 2；TU11x clean post-Gen3 FLR 后复核；失败 fail-closed 回滚）；非 Turing 或会把所有活动 GPC 都关空仍 `WouldEmptyGpc` 零写拒绝。接受与 `tpc_unlock` 相同的位置语法、同样无 PCI ID gate、同样要求 8 门 `all-gates` payload（`ss` 旧金标会被 loader 在事务前拒绝）；legacy marker 空文件拒绝 |
+-| `gpc_unlock` | 显式整 GPC 列表 `GPCx`，或 `all-off`；`+def`/`:def` 等后缀拒收；空值/裸键拒绝；显式 `GPCx` 与 `all-off` 可混写取并集 | `\tx-gpc-unlock.txt` | **整 GPC 层解锁（正式两段式路径，2026-12-30；GPC/TPC 两层正交）**：`GPCx` 目标必须在 `STATUS_OPT_GPC` 中为关闭态，否则 `InvalidSelection` 零写；`all-off` 在运行时自动选中所有 `STATUS_OPT_GPC` 关闭且 TPC 行不是全 DEF（至少一个健康 `[OFF]` TPC 可恢复）的整行屏蔽 GPC，全 DEF 整行保持关闭。GPC 层只清选中 GPC 的 `OPT_GPC_DISABLE 0x021350`/`OPT_GPC_DISABLE_CP 0x02122c`/`OPT_GPC_DEFECTIVE 0x0215c4`/`CTRL_OPT_GPC 0x02181c` 目标位及该 GPC 的 PES shadow（`OPT_PES_DISABLE 0x021690`/`OPT_PES_DISABLE_CP 0x021694`/`CTRL_OPT_PES_GPCx`，字段宽度按 TPC 几何推导：4 TPC/GPC=2 PES，6 TPC/GPC=3 PES；保留 DEF/CP）；**不写任何 TPC shadow**。TPC 层在其后独立解析：`tpc_unlock`/`tpc_lock` 只对活动 GPC 和本层解析出的 GPC target mask 生效，显式 TPC 位置只能在已选中整 GPC 内选择（否则 `InvalidSelection` 零写）。**全部 OFF 真正解锁的标准配对**：`gpc_unlock = all-off` + `tpc_unlock = all-off`（等价显式 `gpc_unlock = GPCx` + `tpc_unlock = all-off`）；只给 `gpc_unlock` 不给 TPC 层时目标 GPC 零活 TPC → `GpcWithoutTpc` 回滚。每个实际解析出非空 GPC target mask 的 Turing `gpc_unlock` 恒置 `topology_refresh_pending`：TU10x 走原厂签名复原 → PCIe FLR → post-FLR 复核 `EN_SW/STAT_GPC/OPT/CP/DEF/CTRL/STATUS_TPC/PES/GR_TOPO/RING_ENUM_GPC` + 最后活动 GPC `GR_GPC_UNIT`（接受 `0xbadf1200`，拒绝 `0xbadf2025`；跨失配不读）→ Pass 2（BME、FWSEC、Booter/V67、verify、SS0/SS1、原厂签名复原）→ ReBAR 寄存器回写（CFG/CTL 或 XVE advertise/select，不重跑 ReBAR 流程）/ Quadro 重放；TU11x 标准 clean post-Gen3 FLR 后复核，无需 Pass 2。复核/Pass 2 失败恢复全部 pre-edit GPC/PES/TPC shadow + 纠正 FLR 并返回失败。无需新 payload：TU10x 8 门 `all-gates` 12 写金标，TU11x 四门金标；绝不写 `FUSE_WDATA`/`CMD_WRITE` |
++| `gpc_unlock` | 显式整 GPC 列表 `GPCx`，或 `all-off`；`+def`/`:def` 等后缀拒收；空值/裸键拒绝；显式 `GPCx` 与 `all-off` 可混写取并集 | `\tx-gpc-unlock.txt` | **整 GPC 层解锁（正式两段式路径，2026-12-30；GPC/TPC 两层正交）**：`GPCx` 目标若在 `STATUS_OPT_GPC` 中为关闭态则解锁，已活动目标是无写入 no-op；`all-off` 在运行时自动选中所有 `STATUS_OPT_GPC` 关闭且 TPC 行不是全 DEF（至少一个健康 `[OFF]` TPC 可恢复）的整行屏蔽 GPC，全 DEF 整行保持关闭。GPC 层只清选中 GPC 的 `OPT_GPC_DISABLE 0x021350`/`OPT_GPC_DISABLE_CP 0x02122c`/`OPT_GPC_DEFECTIVE 0x0215c4`/`CTRL_OPT_GPC 0x02181c` 目标位及该 GPC 的 PES shadow（`OPT_PES_DISABLE 0x021690`/`OPT_PES_DISABLE_CP 0x021694`/`CTRL_OPT_PES_GPCx`，字段宽度按 TPC 几何推导：4 TPC/GPC=2 PES，6 TPC/GPC=3 PES；保留 DEF/CP）；**不写任何 TPC shadow**。TPC 层在其后独立解析：`tpc_unlock`/`tpc_lock` 只对活动 GPC 和本层解析出的 GPC target mask 生效，显式 TPC 位置只能在已选中整 GPC 内选择（否则 `InvalidSelection` 零写）。**全部 OFF 真正解锁的标准配对**：`gpc_unlock = all-off` + `tpc_unlock = all-off`（等价显式 `gpc_unlock = GPCx` + `tpc_unlock = all-off`）；只给 `gpc_unlock` 不给 TPC 层时目标 GPC 零活 TPC → `GpcWithoutTpc` 回滚。每个实际解析出非空 GPC target mask 的 Turing `gpc_unlock` 恒置 `topology_refresh_pending`：TU10x 走原厂签名复原 → PCIe FLR → post-FLR 复核 `EN_SW/STAT_GPC/OPT/CP/DEF/CTRL/STATUS_TPC/PES/GR_TOPO/RING_ENUM_GPC` + 最后活动 GPC `GR_GPC_UNIT`（接受 `0xbadf1200`，拒绝 `0xbadf2025`；跨失配不读）→ Pass 2（BME、FWSEC、Booter/V67、verify、SS0/SS1、原厂签名复原）→ ReBAR 寄存器回写（CFG/CTL 或 XVE advertise/select，不重跑 ReBAR 流程）/ Quadro 重放；TU11x 标准 clean post-Gen3 FLR 后复核，无需 Pass 2。复核/Pass 2 失败恢复全部 pre-edit GPC/PES/TPC shadow + 纠正 FLR 并返回失败。无需新 payload：TU10x 8 门 `all-gates` 12 写金标，TU11x 四门金标；绝不写 `FUSE_WDATA`/`CMD_WRITE` |
+ | `ring_enum` | 命名 token 序列（最多 4 步）：`gpc3`/`gpc`（CMD3 `ENUMERATE_STATIONS` + BC_GRP_GPC，值 `0x43`）、`gpc3_notag`（`0x243`）、`all3`/`all`（`0x03`）、`start4`/`all4`/`start`（CMD4 `ENUMERATE_AND_START_RING`，`0x04`）、`gpc5`/`gpc_notag_start`（CMD5 + GPC，`0x45`）、`all5`（`0x05`）；空值/裸键/未知 token/重复 token 拒绝 | `\tx-ring-enum.txt` | **门控 PRI-ring 重枚举实验臂（2026-12-25）**：仅 Turing 且必须同时配置 `gpc_unlock`，否则 `RingUnsupported` 零写拒绝。在 GPC 影子编辑与 STATUS/活动数验证完成后执行：先轮询 `GR_TOPO 0x409604` / `RING_ENUM_GPC 0x120078` 是否已自动达到预期活动 GPC 数，达到则跳过所有命令（`ring_skipped_already`）；未达到则逐步写 `RING_COMMAND 0x12004c`，每步有界轮询 CMD bits[5:0] 自清（300×100µs），读回 START_RESULTS/INTR0/INTR1/枚举计数，并在命令完成后写 0 恢复 BC_GRP bits[9:6]；group-selector 读回不符即 `RingRejected`（host/PL0 写被 PLM/权限阻挡的判据），超时 `RingTimeout` 且不写 selector，中断/连通性故障 `RingFault` 且停止后续步骤、不自动 ACK、不重试；最终计数仍不符 `RingCountStale`。每一次命令/结果/PLM/`GPC_RS_MAP` 都进 loader 日志；不写 `FUSE_WDATA`/`CMD_WRITE`，不改 `RING_GLOBAL_CTL` 复位门（需另开 `RING_RESET_PLM 0x1200a0`）。`0x409604` 是 PGRAPH CTXCTL HUB `UNITS`（GPC_COUNT bits[4:0]/ROP_COUNT bits[20:16]），host 写被拒实测见 `docs/evidence/tu106-gen2-policy-probe/round3-clamp.txt`；payload/L3 直写已实测（2026-12-25 T10：14 写 payload 完成、8 门全开，但 `GR_TOPO`/`RING_ENUM_GPC` 读回仍 `0x08040005`/`5`，非权限问题，见 `docs/evidence/tu102-t10-gpc0-topology-1225/`） |
+ | `ecc` | `sram` / `full` / `off` / `stock` | 无 marker（ini-only） | **Ampere GA10x 可选 ECC 覆写（2026-12-30 实验，默认 OFF）**：需自定义 GA10x all-AON 载荷已开 `FEAT_PLM_0 0x823800=0xffffffff`（默认 1 写金标不含）；主开关 `OPT_FEATURE_FUSES_OVERRIDE_DISABLE 0x8203f0` 非 0 时零写跳过。`sram` 写 `0x82380c=0x00989999` / `0x823810=0x00fffeff` / `0x82382c=0x0000000f`（17 个 SRAM ECC 位；排除 GA102/GA104M 实测 P0 锁频位 pair4 `R0[b25]`，无显存/带宽损失）；`full` 写 `0x82380c=0x00999999`（DRAM ECC 位）→ 1/16 带内 GDDR6/GDDR6X ECC（12 GiB→11.25 GiB、8 GiB→7.5 GiB），只在 POST-FLR、GFW DevInit 前 `LMR==0` 窗口武装（`GFW_BOOT=0x101`），错过窗口会因 `LMR/FBHUB/FBPA_CS` 不一致触发驱动 `kbusVerifyBar2_GM107: L2 evict failed`；`off`/`stock` 等价不设。写后逐位读回，不匹配恢复原值；仅易失（FLR/断电回 stock）。Turing 无 0x8238xx 簇直接忽略；GA102/GA104M 已实测，其它 GA10x die 未逐卡验证（`0x823810` pair 映射可能不同，先跑 `tools/bisect_ecc1_p0.py`）；**Ada 暂缓（默认 6 写载荷无法开 0x823800，待多级 FLR/容量方案）** |
+ | `rebar_cap` | `off` / `false` / `0`；`1..=15` selector；或 2^n 尺寸 `128MB..=2048GB`（如 `32GB`、`256GB`） | 无 marker（ini-only） | **Ampere GA10x POST-FLR ReBAR 能力顶档扩容（2026-12-30 实验，默认 OFF）**：需 GA10x all-AON 载荷开 `XVE_ED0_PLM 0x088ed0=0xffffffff`（默认金标不含，自动零写跳过）；写 `XVE_CFG_DCC 0x088dcc`（bit31 EN + `[3:0]` selector），读回校验 `REBAR_CAP 0x088bbc` 覆盖目标档，不匹配恢复原值。GA102 实测 16 GiB (`0x0007fc00`)→256 GiB (`0x007ffc00`)，32 GiB boot 未测；Ada 6 写默认载荷无法开 `0x88ed0`，**Ada 暂缓**；Turing 无此 PLM |
+diff --git a/loader/src/cmp_fuse_core.rs b/loader/src/cmp_fuse_core.rs
+index 288a8a4..149ae3b 100644
+--- a/loader/src/cmp_fuse_core.rs
++++ b/loader/src/cmp_fuse_core.rs
+@@ -2816,8 +2816,8 @@ pub fn parse_tpc_edit_config(
+ /// Full parser including the formal `gpc_unlock` source. `GPCx` clears the
+ /// target GPC-level latches and PES shadows; with no explicit `tpc_unlock`/
+ /// `tpc_lock` it defaults to safe `all-off` healthy-TPC recovery. The runtime
+-/// bounds the target to the die geometry and requires the GPC to be flagged
+-/// in `STATUS_OPT_GPC`.
++/// bounds the target to the die geometry, opens disabled targets, and skips
++/// targets that are already active.
+ pub fn parse_tpc_edit_config_with_gpc(
+     unlock: Option<&[u8]>,
+     lock: Option<&[u8]>,
+@@ -4108,8 +4108,9 @@ fn execute_tpc_edit(
+     tpc_edit_read_state(io, layout, report)?;
+
+     // GPC layer first, TPC layer second (orthogonal controls):
+-    // - explicit `gpc_unlock = GPCx` validates the target is currently
+-    //   STATUS_OPT_GPC-disabled;
++    // - explicit `gpc_unlock = GPCx` opens a disabled target and skips an
++    //   already-active target. This supports one shared mask across cards
++    //   whose disabled GPC indices differ;
+     // - `gpc_unlock = all-off` selects every STATUS_OPT_GPC-disabled GPC
+     //   whose TPC row is not all-DEF (at least one healthy [OFF] TPC that
+     //   the TPC layer can activate). All-DEF whole GPCs are left closed.
+@@ -4133,10 +4134,7 @@ fn execute_tpc_edit(
+             return Err(TpcEditError::InvalidSelection);
+         }
+         let gpc_off = (stat_gpc >> gpc) & 1 != 0;
+-        if explicit_req {
+-            if !gpc_off {
+-                return Err(TpcEditError::InvalidSelection);
+-            }
++        if explicit_req && gpc_off {
+             resolved_gpc[gpc] = true;
+         }
+     }
+diff --git a/loader/src/pci.rs b/loader/src/pci.rs
+index a7563ed..ed85128 100644
+--- a/loader/src/pci.rs
++++ b/loader/src/pci.rs
+@@ -1197,10 +1197,8 @@ pub fn enumerate() -> alloc::vec::Vec<FoundGpu> {
+ /// TX target selection. Default (no marker): EVERY supported card runs, in
+ /// enumeration order - one boot unlocks the whole board, and a card that is
+ /// already unlocked (EALREADY) or unsupported simply yields to the next.
+-/// A `\tx-select-bdf.txt` marker pins exactly one card instead; a pinned
+-/// BDF that matches nothing (or an unparsable marker) refuses to guess and
+-/// returns an empty set - the stick owner asked for a specific card and no
+-/// other one may run.
++/// A `\tx-select-bdf.txt` marker pins one or more cards instead. If any
++/// requested BDF is absent or invalid, the loader refuses the full selection.
+ #[cfg(feature = "diag")]
+ pub fn select_tx_targets(all: &[FoundGpu]) -> alloc::vec::Vec<FoundGpu> {
+     // read_asset, NOT read_boot_file: the three states matter (issue #106
+@@ -1222,53 +1220,49 @@ pub fn select_tx_targets(all: &[FoundGpu]) -> alloc::vec::Vec<FoundGpu> {
+             }
+             all.to_vec()
+         }
+-        Ok(Some(raw)) => match parse_bdf(&raw) {
+-            Some(bdf) => {
+-                for c in all.iter() {
+-                    if (c.seg, c.bus, c.dev, c.fun) == bdf {
+-                        info!(
+-                            "ENUMERATE: tx-select-bdf matched {:04x}:{:02x}:{:02x}.{} - only this card runs",
+-                            c.seg, c.bus, c.dev, c.fun
+-                        );
+-                        return alloc::vec![*c];
+-                    }
++        Ok(Some(raw)) => match parse_bdf_list(&raw) {
++            Some(bdfs) => {
++                let selected: alloc::vec::Vec<_> = all
++                    .iter()
++                    .filter(|gpu| {
++                        bdfs.iter().any(|bdf| {
++                            bdf.matches(gpu.seg as u16, gpu.bus as u8, gpu.dev as u8, gpu.fun as u8)
++                        })
++                    })
++                    .copied()
++                    .collect();
++                if selected.len() != bdfs.len() {
++                    info!(
++                        "ENUMERATE: tx-select-bdf matched {}/{} requested cards - refusing partial selection, TX skipped",
++                        selected.len(),
++                        bdfs.len()
++                    );
++                    alloc::vec::Vec::new()
++                } else {
++                    info!(
++                        "ENUMERATE: tx-select-bdf matched {} requested card(s)",
++                        selected.len()
++                    );
++                    selected
+                 }
+-                info!(
+-                    "ENUMERATE: tx-select-bdf {:04x}:{:02x}:{:02x}.{} matches no candidate - refusing to guess, TX skipped",
+-                    bdf.0, bdf.1, bdf.2, bdf.3
+-                );
+-                alloc::vec::Vec::new()
+             }
+             None => {
+-                info!("ENUMERATE: tx-select-bdf.txt unparsable (want bb:dd.f or dddd:bb:dd.f hex) - refusing to guess, TX skipped");
++                info!("ENUMERATE: tx-select-bdf.txt unparsable (want a unique comma-separated BDF list: bb:dd.f or dddd:bb:dd.f hex) - refusing to guess, TX skipped");
+                 alloc::vec::Vec::new()
+             }
+         },
+     }
+ }
+
+-/// Parse "bb:dd.f" or "dddd:bb:dd.f" (hex, whitespace/NUL tolerant). Shared by
+-/// `select_tx_targets` (tx builds) and `select_sample_targets` (every build)
+-/// below - pure string parsing, nothing tx-feature-specific about it.
+-fn parse_bdf(raw: &[u8]) -> Option<(usize, usize, usize, usize)> {
++/// Parse a comma-separated BDF list (hex, whitespace/NUL tolerant).
++fn parse_bdf_list(raw: &[u8]) -> Option<alloc::vec::Vec<txini::PciBdf>> {
+     let clean: alloc::vec::Vec<u8> = raw
+         .iter()
+         .copied()
+         .filter(|b| !b.is_ascii_whitespace() && *b != 0)
+         .collect();
+     let s = core::str::from_utf8(&clean).ok()?;
+-    let (seg, rest) = if s.matches(':').count() == 2 {
+-        let (a, b) = s.split_once(':')?;
+-        (usize::from_str_radix(a, 16).ok()?, b)
+-    } else {
+-        (0, s)
+-    };
+-    let (bus_s, devfun) = rest.split_once(':')?;
+-    let (dev_s, fun_s) = devfun.split_once('.')?;
+-    let bus = usize::from_str_radix(bus_s, 16).ok()?;
+-    let dev = usize::from_str_radix(dev_s, 16).ok()?;
+-    let fun = usize::from_str_radix(fun_s, 16).ok()?;
+-    Some((seg, bus, dev, fun))
++    txini::parse_pci_bdf_list(s).ok()
+ }
+
+ /// Read-only M1 SAMPLE-phase target selection (bug report: SAMPLE always ran
+@@ -1277,10 +1271,8 @@ fn parse_bdf(raw: &[u8]) -> Option<(usize, usize, usize, usize)> {
+ /// Marker semantics: absent = the FIRST card only - today's field-proven
+ /// default, cost unchanged on machines without the marker (a full sweep per
+ /// card on default multi-GPU boots would be a silent cost regression);
+-/// parsed+matched = only that one card (the actual bug being fixed: SAMPLE
+-/// and TX then agree on the same pinned card); parsed+unmatched/unparsable
+-/// = none (the operator explicitly asked to pin a card and it did not match
+-/// - refusing beats silently sweeping everything).
++/// parsed+matched = the requested cards; parsed+unmatched/unparsable = none.
++/// This keeps SAMPLE and TX on the same multi-card selection.
+ ///
+ /// Available in every build, not just `tx` ones - SAMPLE has no feature gate.
+ /// That means it cannot use `tx::read_asset`'s three-state read (that module
+@@ -1291,12 +1283,23 @@ fn parse_bdf(raw: &[u8]) -> Option<(usize, usize, usize, usize)> {
+ pub fn select_sample_targets(all: &[FoundGpu]) -> alloc::vec::Vec<FoundGpu> {
+     match crate::config::select_bdf_sample() {
+         None => all.first().into_iter().cloned().collect(),
+-        Some(raw) => match parse_bdf(&raw) {
+-            Some(bdf) => all
+-                .iter()
+-                .find(|c| (c.seg, c.bus, c.dev, c.fun) == bdf)
+-                .map(|c| alloc::vec![*c])
+-                .unwrap_or_default(),
++        Some(raw) => match parse_bdf_list(&raw) {
++            Some(bdfs) => {
++                let selected: alloc::vec::Vec<_> = all
++                    .iter()
++                    .filter(|gpu| {
++                        bdfs.iter().any(|bdf| {
++                            bdf.matches(gpu.seg as u16, gpu.bus as u8, gpu.dev as u8, gpu.fun as u8)
++                        })
++                    })
++                    .copied()
++                    .collect();
++                if selected.len() == bdfs.len() {
++                    selected
++                } else {
++                    alloc::vec::Vec::new()
++                }
++            }
+             None => alloc::vec::Vec::new(),
+         },
+     }
+diff --git a/sim/tests/cmp_fuse.rs b/sim/tests/cmp_fuse.rs
+index 75468f3..542d697 100644
+--- a/sim/tests/cmp_fuse.rs
++++ b/sim/tests/cmp_fuse.rs
+@@ -2440,14 +2440,40 @@ fn tpc_edit_gpc_unlock_config_parses_and_refuses_empty_or_bad_tokens() {
+ }
+
+ #[test]
+-fn tpc_edit_gpc_unlock_requires_the_target_gpc_to_be_status_off() {
++fn tpc_edit_gpc_unlock_skips_an_already_active_target() {
+     let mut hw = FakeTpcEdit::tu104();
+     let cfg = cf::parse_tpc_edit_config_with_gpc(None, None, Some(b"GPC3")).unwrap();
+     let report = run_tpc_edit(&mut hw, cfg);
+-    assert_eq!(report.result, Err(cf::TpcEditError::InvalidSelection));
++    assert_eq!(report.result, Ok(()));
++    assert!(!report.changed);
++    assert_eq!(report.resolved_gpc_unlock, [false; 7]);
+     assert!(hw.writes.is_empty());
+ }
+
++#[test]
++fn tpc_edit_gpc_unlock_union_skips_active_gpc_and_opens_disabled_gpc() {
++    let mut hw = FakeTpcEdit::tu102();
++    hw.set_gpc_off(4, 0x3f);
++    hw.mmio.insert(cf::FUSE_OPT_GPC_DEFECTIVE, 1 << 4);
++    hw.gpc_openable = true;
++    hw.refresh_gpc_status();
++    let unlock = b"GPC4.TPC0,GPC4.TPC1,GPC4.TPC2,GPC4.TPC3,GPC4.TPC4,GPC4.TPC5,GPC5.TPC0,GPC5.TPC1,GPC5.TPC2,GPC5.TPC3,GPC5.TPC4,GPC5.TPC5";
++    let cfg = cf::parse_tpc_edit_config_with_gpc(
++        Some(unlock),
++        None,
++        Some(b"GPC4,GPC5"),
++    )
++    .unwrap();
++    let report = run_tpc_edit(&mut hw, cfg);
++    assert_eq!(report.result, Ok(()));
++    assert_eq!(report.resolved_gpc_unlock[4], true);
++    assert_eq!(report.resolved_gpc_unlock[5], false);
++    assert_eq!(report.active_tpcs_after, 36);
++    assert_eq!(report.active_sms_after, 72);
++    assert_eq!(report.status_after[4], 0);
++    assert_eq!(report.status_after[5], 0);
++}
++
+ #[test]
+ fn tpc_edit_gpc_unlock_fails_and_restores_if_status_opt_gpc_stays_off() {
+     let mut hw = FakeTpcEdit::tu102();
+diff --git a/txini/src/lib.rs b/txini/src/lib.rs
+index 27cd1b5..a979902 100644
+--- a/txini/src/lib.rs
++++ b/txini/src/lib.rs
+@@ -392,7 +392,7 @@ impl Default for AcpiWiden {
+     }
+ }
+
+-/// PCI function selector for per-GPU ReBAR entries. Syntax matches
++/// PCI function selector for per-GPU config. Syntax matches
+ /// `\tx-select-bdf.txt`: `bb:dd.f` (segment 0) or `dddd:bb:dd.f`, hex.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub struct PciBdf {
+@@ -448,6 +448,26 @@ impl PciBdf {
+     }
+ }
+
++/// Parse one or more comma-separated PCI BDF selectors.
++pub fn parse_pci_bdf_list(raw: &str) -> Result<Vec<PciBdf>, String> {
++    let mut bdfs = Vec::new();
++    for item in raw.split(',') {
++        let item = trim_ascii_ws(item);
++        if item.is_empty() {
++            return Err("BDF list contains an empty entry".to_string());
++        }
++        let bdf = PciBdf::parse(item)?;
++        if bdfs.contains(&bdf) {
++            return Err(format!(
++                "BDF {:04x}:{:02x}:{:02x}.{} is listed more than once",
++                bdf.seg, bdf.bus, bdf.dev, bdf.fun
++            ));
++        }
++        bdfs.push(bdf);
++    }
++    Ok(bdfs)
++}
++
+ /// Parsed `chain_target_disk` selector: a GPT partition GUID (the UEFI HD
+ /// node's partition signature, NOT a whole-disk GUID) with an optional
+ /// partition number from the `hd(partN,sigGUID)` form. `sig` is stored in
+@@ -803,7 +823,7 @@ pub struct Resolved {
+     /// `STATUS_OPT_GPC`. Clears GPC-level availability latches only and
+     /// never touches TPC shadows; TPCs are enabled separately via
+     /// `tpc_unlock`. Stored raw; the loader validates it and treats it as a
+-    /// separate, risky arm. Empty/bare key refused.
++    /// separate, risky arm. Already-active GPCs are no-ops. Empty/bare key refused.
+     pub gpc_unlock: Option<String>,
+     /// Optional bounded PRI-ring re-enumeration sequence (`ring_enum` /
+     /// `\tx-ring-enum.txt`) issued after a `gpc_unlock` shadow edit.
+@@ -834,6 +854,8 @@ pub struct Resolved {
+     /// `parse_chain_target_disk`, stored raw for the loader's site parser).
+     pub chain_target_disk: Option<String>,
+     pub prom_sha256: Option<String>,
++    /// One BDF or a comma-separated list. The loader refuses the full
++    /// selection if any requested BDF does not match an enumerated GPU.
+     pub select_bdf: Option<String>,
+     pub native_gop: Option<String>,
+     /// Unqualified default / global ReBAR setting. When `rebar_bdf` is
+@@ -1962,6 +1984,24 @@ mod tests {
+         resolve(&entries(raw), &mut no_markers, &mut w).expect_err("resolve")
+     }
+
++    #[test]
++    fn pci_bdf_list_accepts_one_or_more_unique_selectors() {
++        assert_eq!(
++            parse_pci_bdf_list("04:00.0").unwrap(),
++            StdVec::from([PciBdf { seg: 0, bus: 4, dev: 0, fun: 0 }])
++        );
++        assert_eq!(
++            parse_pci_bdf_list("0000:03:00.0, 06:00.0").unwrap(),
++            StdVec::from([
++                PciBdf { seg: 0, bus: 3, dev: 0, fun: 0 },
++                PciBdf { seg: 0, bus: 6, dev: 0, fun: 0 },
++            ])
++        );
++        for bad in ["", ",04:00.0", "04:00.0,", "04:00.0,,06:00.0", "04:00.0,04:00.0", "04:00"] {
++            assert!(parse_pci_bdf_list(bad).is_err(), "expected refusal for {bad:?}");
++        }
++    }
++
+     // ---- parser ------------------------------------------------------
+
+     #[test]

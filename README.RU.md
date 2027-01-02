@@ -56,22 +56,19 @@ Linux-тренер выбирает максимальное поколение 
 
 ## Быстрая установка
 
-### Совместный TPC и PCIe маршрут в Linux
+### Linux
 
-1. Клонируйте репозиторий и запустите исходный установщик:
+Скачайте [cmp50hx-suite-linux.run](../../releases/latest/download/cmp50hx-suite-linux.run) и выполните:
 
-   ```bash
-   git clone https://github.com/xrip/cmp50hx-unlock.git
-   cd cmp50hx-unlock
-   sudo bash install.sh --idle-governor
-   ```
+```bash
+sudo bash cmp50hx-suite-linux.run
+```
 
-2. Установите RC6 EFI из [nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker). Задайте `tpc_unlock=all-off` и `quadro=false`. Этот репозиторий не устанавливает NVUU.
-3. По [руководству Linux Gen3](docs/LINUX-GEN3.RU.md) замените Gen2-сервис на Gen3-тренер.
-4. Поставьте NVUU EFI-запись первой в `BootOrder`. Оставьте `50HX Unlock` второй, как резервный вариант.
-5. Перезагрузите хост. Не выгружайте и не перезагружайте модули NVIDIA после EFI-записей.
-
-Исходный установщик включает защищённый TPC handoff и Gen3 RM-опции. Опубликованным `.run`-архивам нужен новый релиз, чтобы получить эти изменения.
+Установщик включает драйвер, управление энергопотреблением, настройку Gen3,
+инструменты SM и GDS. Он может добавить запись EFI и заменить драйвер NVMe.
+Сохраните резервное ядро. Перед перезагрузкой проверьте отчёт.
+Существующий профиль NVUU сохраняется. [Перебор SM](docs/SM-TPC-SCREENING.md)
+требует холодных запусков. [GDS](docs/GDS-NVME.md) работает в комплектном бенчмарке.
 
 ### Стандартная установка Windows
 
@@ -123,9 +120,11 @@ Windows Boot Manager.
 - [Совместный TPC и PCIe маршрут в Linux](docs/LINUX-GEN3.RU.md#совместная-проверка-tpc-и-pcie)
 - [История патчей и доказательства](docs/CMP50HX.md)
 - [Исследования SM и fuse](findings.md)
+- [Проверка TPC по картам и активация SM](docs/SM-TPC-SCREENING.md)
 - [EFI-разблокировка репозитория](efi-unlock/README.md)
 - [Поддержка карт 20 GB](docs/20GB_RU.md)
 - [Настройка P2P](docs/P2P.md)
+- [GPUDirect Storage для Linux (экспериментально)](docs/GDS-NVME.md)
 - [Активация NVDEC/NVENC](docs/NVDEC_NVENC_UNLOCK.md)
 - [Активация RT/TTU и сравнение](docs/RT_UNLOCK.md)
 - [Исходники патчей](patches/cmp50hx/)

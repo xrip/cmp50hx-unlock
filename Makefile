@@ -54,7 +54,15 @@ win:
 # ------------------------------------------------------------------
 # Aggregate
 # ------------------------------------------------------------------
-release: $(INSTALLER) win
+.PHONY: gds suite
+suite:
+	python3 tools/build-suite.py
+
+gds:
+	tar -czf cmp50hx-gds-linux.tar.gz docs/GDS-NVME.md $(addprefix tools/gds-nvme/,run.sh small.c read.inc pattern.c trial.gdb)
+	sha256sum cmp50hx-gds-linux.tar.gz > cmp50hx-gds-linux.tar.gz.sha256
+
+release: $(INSTALLER) win gds suite
 	@echo
 	@echo "===== Linux installer ====="
 	ls -la $(INSTALLER) $(PAYLOAD_TGZ) $(PAYLOAD_TGZ).sha256
@@ -66,6 +74,8 @@ release: $(INSTALLER) win
 	@echo "User install (Win):    unzip and run 50HXInstaller.exe as admin"
 
 clean:
+	rm -f cmp50hx-suite-linux.run cmp50hx-suite-linux.run.sha256
+	rm -f cmp50hx-gds-linux.tar.gz cmp50hx-gds-linux.tar.gz.sha256
 	rm -f efi-unlock/50HXUNLK.EFI efi-unlock/*.o efi-unlock/*.so
 	rm -rf $(STAGE_DIR)
 	rm -f $(INSTALLER) $(PAYLOAD_TGZ) $(PAYLOAD_TGZ).sha256 $(WIN_ZIP)

@@ -59,22 +59,19 @@ The test used three CMP 50HX cards, NVIDIA 610.43.03, kernel `7.2.9-cmp50hx`, an
 
 ## Quick install
 
-### Linux combined TPC and PCIe path
+### Linux suite
 
-1. Clone this repository and run the source installer:
+Download [cmp50hx-suite-linux.run](../../releases/latest/download/cmp50hx-suite-linux.run) and run:
 
-   ```bash
-   git clone https://github.com/xrip/cmp50hx-unlock.git
-   cd cmp50hx-unlock
-   sudo bash install.sh --idle-governor
-   ```
+```bash
+sudo bash cmp50hx-suite-linux.run
+```
 
-2. Install the RC6 EFI loader from [nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker). Set `tpc_unlock=all-off` and `quadro=false`. This repository does not install NVUU.
-3. Follow the [Linux Gen3 guide](docs/LINUX-GEN3.md) to replace the Gen2 service with the Gen3 trainer.
-4. Put the NVUU EFI entry first in `BootOrder`. Keep `50HX Unlock` second as the fallback.
-5. Reboot. Do not unload and reload the NVIDIA modules after the EFI writes.
-
-The source installer includes the guarded TPC handoff and Gen3 RM options. Published `.run` packages need a new release to include these changes.
+The suite installs the driver, idle governor, Gen3 trainer, SM tools and GDS tools.
+It can add a new EFI entry and replace the NVMe boot driver. Keep a rescue kernel.
+Check the summary before rebooting. Existing NVUU profiles stay in place.
+[SM screening](docs/SM-TPC-SCREENING.md) needs separate cold boots for disabled GPCs.
+[GDS](docs/GDS-NVME.md) currently works inside the supplied benchmark.
 
 ### Windows standard install
 
@@ -125,9 +122,11 @@ Reproduction steps are in [tools/rt-bench/README.md](tools/rt-bench/README.md).
 - [Combined Linux TPC and PCIe procedure](docs/LINUX-GEN3.md#combined-tpc-and-pcie-validation)
 - [Patch history and evidence](docs/CMP50HX.md)
 - [SM and fuse research notes](findings.md)
+- [Per-card TPC screening and activation](docs/SM-TPC-SCREENING.md)
 - [Repository EFI unlock](efi-unlock/README.md)
 - [20 GB card support](docs/20GB.md)
 - [P2P setup](docs/P2P.md)
+- [Optional Linux GPUDirect Storage (experimental)](docs/GDS-NVME.md)
 - [NVDEC/NVENC activation](docs/NVDEC_NVENC_UNLOCK.md)
 - [RT/TTU activation and comparison](docs/RT_UNLOCK.md)
 - [Patch source](patches/cmp50hx/)

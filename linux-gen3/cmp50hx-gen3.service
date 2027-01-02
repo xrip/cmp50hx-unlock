@@ -7,6 +7,7 @@ Wants=cmp-idle-governor.service
 
 [Service]
 Type=oneshot
+Environment=CMP50HX_LLAMA_UNIT=
 ExecStart=/usr/local/sbin/cmp50hx-gen3-train
 TimeoutStartSec=20min
 

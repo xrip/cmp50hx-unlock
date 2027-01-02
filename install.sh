@@ -6,7 +6,7 @@
 #
 # Options:
 #   --card cmp50hx           force the card instead of auto-detecting
-#   --idle-governor          also enable the optional idle P-state governor,
+#   --idle-governor          enable the default idle P-state governor,
 #                            which drops idle power to about 2 W (see idle-governor/)
 #   --rebar-32g              ask for a 32 GiB BAR1 instead of the default 16 GiB
 #                            (selector 9; needs a host that can place the window)
@@ -17,7 +17,7 @@
 #   3. installs the NVIDIA 610.43.03 userland from the official .run package
 #   4. builds the patched kernel modules for the running kernel (build.sh)
 #   5. installs the modules with a backup of any previous ones, runs depmod
-#   6. installs the optional idle governor unit, enabled only with
+#   6. installs the idle governor unit, enabled by default with
 #      --idle-governor
 #   7. installs the cmp-tune profile tuning utility
 #   8. best-effort live check of the card
@@ -40,7 +40,6 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 trap 'die "install failed at line ${LINENO}; see output above"' ERR
 
 card=''
-idle_governor=0
 rebar_selector=8
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -51,7 +50,6 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --idle-governor)
-            idle_governor=1
             shift
             ;;
         --rebar-32g)
@@ -141,7 +139,7 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 log "installing build tools and kernel headers"
 apt-get update -y
-apt-get install -y build-essential curl patch xz-utils kmod binutils ca-certificates mokutil lsb-release python3 pciutils
+apt-get install -y build-essential curl patch xz-utils kmod binutils ca-certificates mokutil lsb-release python3 pciutils git clinfo gdb ocl-icd-libopencl1 efibootmgr
 apt-get install -y "linux-headers-${krel}" \
     || die "no linux-headers package for kernel ${krel}; install the matching headers first"
 
@@ -166,11 +164,16 @@ if [[ -d "${install_dir}.old-${ts}" ]]; then
     rm -rf "${install_dir}.old-${ts}"
 fi
 
+suite_dir="$(dirname "$(realpath "${BASH_SOURCE[0]:-/dev/null}")")"
+if [[ -f "$suite_dir/SUITE_VERSION" && -f "$suite_dir/build.sh" ]]; then
+    cp -a "$suite_dir"/{build.sh,install-initramfs.sh,patches,verify,cmp50hx,linux-gen3,idle-governor,tuning,tools,docs,SUITE_VERSION} "$install_dir/"
+else
 repo_tar="$(mktemp)"
 log "downloading repository"
 curl -fsSL --retry 3 -o "${repo_tar}" "${repo_tarball}"
 tar -xzf "${repo_tar}" -C "${install_dir}" --strip-components=1
 rm -f "${repo_tar}"
+fi
 [[ -f "${install_dir}/build.sh" ]] || die "repository layout broken: build.sh missing"
 
 # --- 4. NVIDIA userland (.run, no kernel module) ----------------------------
@@ -273,17 +276,14 @@ else
     die "initramfs setup failed"
 fi
 
-# --- 6b. cmp50hx: PCIe Gen2 boot service --------------------------------------
-
-if [[ "${card}" == cmp50hx ]]; then
-    runtime_dir="${install_dir}/cmp50hx"
-    [[ -f "${runtime_dir}/cmp50hx-gen2.sh" ]] || die "repository layout broken: cmp50hx/cmp50hx-gen2.sh missing"
-    install -m 0755 "${runtime_dir}/cmp50hx-gen2.sh" /usr/local/sbin/cmp50hx-gen2
-    install -m 0644 "${runtime_dir}/cmp50hx-gen2.service" /etc/systemd/system/cmp50hx-gen2.service
-    systemctl daemon-reload
-    systemctl enable cmp50hx-gen2.service >/dev/null
-    log "installed and enabled cmp50hx-gen2.service (the card unlocks its PCIe speed registers a few minutes after boot; the service retrains to Gen2 then; NOT started now)"
-fi
+# Gen3 training includes per-card Gen2 fallback.
+install -m755 "$install_dir/cmp50hx/cmp50hx-gen2.sh" /usr/local/sbin/cmp50hx-gen3
+cc -O2 -Wall -Wextra -Werror -std=c11 "$install_dir/linux-gen3/cmp50hx-rm-pcie.c" -o /usr/local/sbin/cmp50hx-rm-pcie
+install -m755 "$install_dir/linux-gen3/cmp50hx-gen3-train" /usr/local/sbin/
+install -m644 "$install_dir/linux-gen3/cmp50hx-gen3.service" /etc/systemd/system/
+systemctl disable cmp50hx-gen2.service 2>/dev/null || true
+systemctl daemon-reload
+systemctl enable cmp50hx-gen3.service
 
 # --- 6c. optional idle P-state governor -------------------------------------
 
@@ -302,24 +302,48 @@ if [[ -f "${governor_dir}/cmp-governor.c" ]]; then
     install -m 0644 "${governor_dir}/cmp-idle-governor.service" \
         /etc/systemd/system/cmp-idle-governor.service
     systemctl daemon-reload
-    if [[ "${idle_governor}" -eq 1 ]]; then
-        if systemctl enable cmp-idle-governor.service >/dev/null 2>&1 \
-                && systemctl restart cmp-idle-governor.service >/dev/null 2>&1; then
-            governor_state="ENABLED and running (idle power should drop within ~30s)"
-            log "idle governor enabled and started"
-        else
-            governor_state="install ok, but enable failed (see: journalctl -u cmp-idle-governor)"
-            log "WARNING: could not enable the idle governor"
-        fi
+    if systemctl enable cmp-idle-governor.service; then
+        governor_state="enabled for next boot"
     else
-        if systemctl is-enabled cmp-idle-governor.service >/dev/null 2>&1; then
-            systemctl restart cmp-idle-governor.service >/dev/null 2>&1 || \
-                log "WARNING: could not restart the enabled idle governor"
-        fi
-        log "idle governor installed but not enabled (pass --idle-governor to enable)"
+        governor_state="enable failed"
     fi
 else
     governor_state="not present in this repository copy"
+fi
+
+sm_dir="$install_dir/tools/sm-tpc-lab"
+chmod 755 "$sm_dir/sm_tpc_lab.py"
+ln -sf "$sm_dir/sm_tpc_lab.py" /usr/local/bin/cmp-sm
+sm_state="Setup incomplete. See installer log"
+if bash "$sm_dir/setup.sh" "$install_dir/backups" "$ts"; then
+    sm_state="OpenCL and cmp-sm installed. See EFI status above"
+fi
+gds_state="Requires CUDA 13.3 cuFile headers and a compatible NVMe host"
+if [[ -f "$install_dir/tools/gds-nvme/run.sh" ]]; then
+    chmod 0755 "$install_dir/tools/gds-nvme/run.sh"
+    ln -sf "$install_dir/tools/gds-nvme/run.sh" /usr/local/bin/cmp-gds
+    if [[ -f /usr/local/cuda/include/cufile.h && -d /sys/class/nvme/nvme0 ]]; then
+        gds_state="Build incomplete. See installer log"
+        export CMP50HX_GDS_WORKDIR="$install_dir/cache/gds"
+        if cmp-gds build-fs | tee "$install_dir/logs/gds-build-$ts.log"; then
+            fs_module=$(sed -n 's/^Module: //p' "$install_dir/logs/gds-build-$ts.log")
+            gds_state="Built $fs_module. NVMe hook requires separate setup on this host"
+            if [[ "$krel" == 7.2.9-cmp50hx && $(findmnt -no SOURCE /) == /dev/nvme* &&
+                  $(findmnt -no FSTYPE /) == ext4 && -f "$fs_module" ]]; then
+                if grep -qw nvme_v2_register_nvfs_dma_ops "/lib/modules/$krel/build/Module.symvers" ||
+                   modprobe --show-exports "$(modinfo -n nvme)" | grep -w nvme_v2_register_nvfs_dma_ops ||
+                   cmp-gds install; then
+                    install -Dm644 "$fs_module" "/lib/modules/$krel/updates/nvidia-fs.ko"
+                    depmod -a "$krel"
+                    echo "options nvidia_fs rw_stats_enabled=1" > /etc/modprobe.d/cmp50hx-gds.conf
+                    echo nvidia_fs > /etc/modules-load.d/cmp50hx-gds.conf
+                    gds_state="NVMe and nvidia-fs staged. Verify after reboot with cmp-gds bench 0 2"
+                else
+                    die "NVMe setup failed. Inspect installer log before reboot"
+                fi
+            fi
+        fi
+    fi
 fi
 
 # --- 6d. tuning utility -----------------------------------------------------
@@ -383,6 +407,8 @@ Log        : ${install_dir}/logs/install-${ts}.log
 Live check : ${live_check}
 Initramfs  : ${initramfs_state}
 Idle governor: ${governor_state}
+SM tools   : $sm_state
+GDS        : $gds_state
 Tuning     : cmp-tune list | cmp-tune status | sudo cmp-tune apply PROFILE
 
 Next steps:

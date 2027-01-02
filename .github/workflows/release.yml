@@ -67,11 +67,18 @@ jobs:
           tar -tzf "$D/payload.tar.gz" | grep -x './50HXUNLK.EFI'
           rm -rf "$D"
 
+      - name: Package optional GPUDirect Storage tools
+        run: make gds suite
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
           name: cmp50hx-unlock-linux
           path: |
+            cmp50hx-suite-linux.run
+            cmp50hx-suite-linux.run.sha256
+            cmp50hx-gds-linux.tar.gz
+            cmp50hx-gds-linux.tar.gz.sha256
             cmp50hx-unlock-linux.run
             cmp50hx-unlock-linux.tar.gz
             cmp50hx-unlock-linux.tar.gz.sha256
@@ -250,18 +257,19 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: "CMP 50HX unlock ${{ github.ref_name }}"
           body: |
-            One-click installer for the CMP 50HX (TU102, 10de:1e09):
-
-            **Linux** — download `cmp50hx-unlock-linux.run`, then:
-            ```bash
-            chmod +x cmp50hx-unlock-linux.run
-            sudo ./cmp50hx-unlock-linux.run
-            ```
+            **Linux v2.1.0** — run `sudo bash cmp50hx-suite-linux.run` for the
+            patched driver, per-card Gen3 training, NVUU SM setup and GDS tools.
+            On eligible hosts this changes EFI boot order and the NVMe boot driver.
+            Keep a rescue kernel. Reboot after checking the installer summary.
+            Existing NVUU profiles take priority. Testing disabled GPCs requires
+            independent cold boots. GDS uses a process-local GDB override in the
+            benchmark. See docs/GDS-NVME.md and docs/SM-TPC-SCREENING.md.
+            The smaller `cmp50hx-unlock-linux.run` installs only the EFI path.
 
             **Windows** — download `cmp50hx-unlock-windows.zip`, unzip, then:
             right-click `50HXInstaller.exe` → *Run as administrator* → *Install*
 
-            **New in v2.0.0:** the shared pre-OS EFI now enables the compute
+            **Included since v2.0.0** the shared pre-OS EFI now enables the compute
             path, PCIe Gen3, NVDEC0, NVENC0, and RT/TTU. Codec and RT writes
             run only after the fuse-gate checks pass. They are volatile shadow
             writes; the EFI does not write OTP or flash the VBIOS. The Linux
@@ -286,6 +294,10 @@ jobs:
             Secure Boot section in the included README. Linux kernel module
             signing is separate from signing the EFI application.
           files: |
+            dist/linux/cmp50hx-suite-linux.run
+            dist/linux/cmp50hx-suite-linux.run.sha256
+            dist/linux/cmp50hx-gds-linux.tar.gz
+            dist/linux/cmp50hx-gds-linux.tar.gz.sha256
             dist/linux/cmp50hx-unlock-linux.run
             dist/linux/cmp50hx-unlock-linux.tar.gz
             dist/linux/cmp50hx-unlock-linux.tar.gz.sha256
