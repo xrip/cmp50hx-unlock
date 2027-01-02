@@ -157,19 +157,20 @@ wait_for_driver() {
 
 wait_for_p8() {
     local deadline=$((SECONDS + P8_TIMEOUT_SEC))
-    local -a states=()
-    local ok state s
+    local ok bdf state s
     while (( SECONDS < deadline )); do
-        mapfile -t states < <(nvidia-smi --query-gpu=pstate --format=csv,noheader 2>/dev/null || true)
-        if (( ${#states[@]} == ${#BDFS[@]} && ${#states[@]} > 0 )); then
-            ok=1
-            for state in "${states[@]}"; do
-                s=${state//[[:space:]]/}
-                [[ "$s" == "P8" ]] || ok=0
-            done
-            if (( ok == 1 )); then
-                return 0
-            fi
+        ok=1
+        # Query only the CMP 50HX GPUs by PCI bus id. A global --query-gpu
+        # would also return non-CMP GPUs (e.g. an RTX on the same host), and
+        # their count can never match ${#BDFS[@]}, which timed the trainer out
+        # on mixed-GPU hosts.
+        for bdf in "${BDFS[@]}"; do
+            state=$(nvidia-smi --query-gpu=pstate --format=csv,noheader -i "$bdf" 2>/dev/null || true)
+            s=${state//[[:space:]]/}
+            [[ "$s" == "P8" ]] || ok=0
+        done
+        if (( ok == 1 && ${#BDFS[@]} > 0 )); then
+            return 0
         fi
         sleep 2
     done
